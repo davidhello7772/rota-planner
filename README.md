@@ -155,9 +155,10 @@ folder.
 1. **Set up**: *Create January 2027* — one click when nothing changes: the
    tasks of the previous month (or a template) and the regular week are
    already in place. Then add what is different: events and retreats (*Add an
-   event*, at the end of their list; *N tasks →* on an event's line shows its
-   tasks in Tasks & Areas), closed days (with the tasks still needed, such as
-   security), notes. Click a day on the calendar to treat it as an event day or
+   event*, at the end of their list; the message then offers *Its tasks*, and
+   *N tasks →* on an event's line shows them in Tasks & Areas), closed days
+   (with the tasks still needed, such as security) and notes (*Add a closure
+   or note*). Click a day on the calendar to treat it as an event day or
    a usual day, or to add an event that starts that day.
 2. **Availability**: paste the form's replies (or choose its CSV / Excel
    file), check the doubtful names, save. See who has not replied (*Copy names*

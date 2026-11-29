@@ -99,12 +99,12 @@ than you expect, and your own shell command line usually contains the pattern.
 rotaplanner/
   model.py          records (dataclasses) + JSON round trip; SCHEMA_VERSION
   store.py          the data folder: atomic writes, backups, MIGRATIONS
-  demand.py         how many people each task needs each day
+  demand.py         how many people each task needs each day (and an event's number for a usual task)
   schedule.py       a month's assignments, indexed; a task "as it is on a day"
   eligibility.py    RULES: who may do what, and how good a choice they are
   checks.py         state of each assignment (ok / warn / conflict / forced / guest)
   months.py         assign, clear, regular week, one-day changes
-  month_setup.py    new month, events (also over two months), closures, event tasks
+  month_setup.py    new month, events (also over two months), closures, event tasks, events' numbers for usual tasks
   availability.py   reading the form's replies (e-mail fingerprint, then name); comments and their deletion
   emails.py         e-mail addresses as one-way fingerprints only
   sync.py           several computers: one sealed file each, version vectors, the courier, the pen
@@ -139,13 +139,17 @@ rota goes through here: toast with Undo, "assign anyway"; undo, redo and
 going back, `undoTarget`, `changed`, `afterRestore`), `history.js` (Recent
 changes: the list of a month's steps), `api.js`,
 `components.js` (inputs, dialog, drawer), `build/` (the rota grid and its
-side panel), `pages/` (one module per screen), `taskform.js` (the form of
-a task: usual, of an event, of an event type),
-`schedules.js`, `mailer.js` / `syncsetup.js` / `backup.js` / `updates.js` (the
+side panel), `pages/` (one module per screen; `pages/tasks.js` is the shell
+of the board of Tasks & Areas, drawn by `pages/tasks-usual.js` and
+`pages/tasks-event.js`), `taskform.js` (the form of a task: usual, of an
+event, of an event type), `events.js` (Event settings, an event as the board
+shows it), `eventneed.js` (a usual task's number during an event),
+`origin.js` (where an event's task comes from: the marks and their legend),
+`skills.js` (the Skills window, "Skill needed"), `schedules.js`, `mailer.js` / `syncsetup.js` / `backup.js` / `updates.js` (the
 e-mail, several computers, backup-copy and version lines of Settings, and
 their windows), `sync.js` (other computers: the cloud in the top bar, the
 pen, the banners, choosing between versions), `ui.js` (toast, menu, copy,
-`settingsLink`), `help.js` +
+`settingsLink`, `openBoard`), `help.js` +
 `help-content.js`, `print-page.js` (runs on the print pages only).
 
 ## How a change usually goes
@@ -179,7 +183,10 @@ Recipes:
   (`sync.rank`), so a field that is renamed or re-expressed is read where
   the record is built (`from_dict`, by the presence of the old key, never by
   the version number, without changing the dict), as for the monthly targets
-  of format 5 (`Person.from_dict`, `Settings.from_dict`).
+  of format 5 (`Person.from_dict`, `Settings.from_dict`). A field that an
+  older program would silently drop when saving also bumps the version, with
+  a step that changes nothing, so that an older copy refuses the newer files
+  (format 7: `Event.needs`, `EventType.needs`).
 - **A new printed document**: a function in `exporters/documents.py`
   returning a `Document`, a `kind` in `App._document_body`, styles in
   `web/css/print.css`, a card in `web/js/pages/publish.js`.
@@ -197,8 +204,11 @@ Recipes:
 | slot key | `"<task id>|<date>|<position>"`, the identity of one place |
 | regular | someone who does the same task on the same weekday |
 | target | the hours a week a person is expected to give, on average over the month (`Person.target_hours_per_week`, else `Settings.default_target_hours_per_week`); the month's figure is worked out (`Schedule.target`); "at most" is a limit, another thing |
-| event / event type | a retreat, festival…; its type holds the tasks such events need |
+| event / event type | a retreat, festival…; its type holds the tasks and the numbers each new event of the type starts with |
 | event task | a task of one event (`Task.event_id`), needed on some of its days |
+| event's number | the people a usual task needs a day during one event (`Event.needs`; 0 is "not needed"); its type remembers it for new events (`EventType.needs`) |
+| Event settings | the one small window of an event: name, type, days; "See or change its tasks" opens the board on it |
+| **the board** | Tasks & Areas: two sides, the month at the top / the typical month with the event types; "Show" chooses the usual tasks, an event or an event type |
 | **rota to fill** | the Build screen: always shows every task, event tasks included |
 | **printed main rota** | the month grid on paper; an event's tasks are on it only if the event says so (`Month.on_main_rota(task)`) |
 | event rota | one event day by day; always shows all its tasks |
@@ -229,6 +239,26 @@ cost a bug report.
 - **A shift belongs to the month of its date.** The Event view can show days
   of another month: actions must target `monthOf(date)` (`actions.js`), and
   the other month's view lives in `state.session.otherMonths`.
+- **Demand has four layers**: the task's own number (by weekday, raised on
+  event days by its "Event day" number); an event's number for a usual task
+  (`demand.event_need`: exactly that many on the event's days, the larger
+  when two events name it); closures; a number typed for one day. Every
+  consumer reads `demand.required`; "usually" on screen is made in Python
+  (`month_setup.usually_text`, `demand.day_need`). A lower number settles
+  the placements (`month_setup.settle_places`): people move down, regular-week
+  placements beyond it are taken off (kept for Undo), hand-made ones stay,
+  also in the other month of an event over two (`sync_item`).
+- **The board follows the month at the top.** Tasks & Areas reads
+  `state.session.tasksLens`; `openBoard(lens)` (`ui.js`) is the one way
+  another screen asks for it. An event and an event type are drawn by the
+  same code (`eventBoard(subject)`): a change for one must be thought out for
+  both. The board's data (`session.config`, with the month's events through
+  the same `App._event_json` as Set up) is asked again at each visit and
+  after each change to the month (`changeMonth` in `actions.js`).
+- **"Also for every new <Type>" changes two things**: the month (a step,
+  undoable), then the catalog (saved at once, not undone). An event's task
+  is linked to its type's by NAME (`month_setup._same_name`); a number for
+  a usual task by the task's id (the same in every month).
 - **Rules see the nearby days of the months next door.** Wherever rules are
   evaluated, `Schedule(..., around=App._around(month_id))` gets the month
   before and after (read only, never changed); a night on the 31st clashes
@@ -298,7 +328,9 @@ cost a bug report.
   target in two shifts or more is only pointed out (`workload.FAR_ABOVE`),
   never a rule. Nothing there may raise or divide by zero (a target of 0,
   someone away all month): imports and sync run `view.month_view` through
-  `transfer.checked`.
+  `transfer.checked`, which also tries what the set-up screens work out
+  (`transfer._set_up_screens_work`): a new builder that reads the catalog's
+  or a month's tasks for a screen must be added there.
 - **One computer edits at a time (the pen).** Every POST that changes shared
   data passes `server._pen` first (`PEN_FREE` lists the exceptions): a new
   route that changes data needs nothing; one that only looks, or only

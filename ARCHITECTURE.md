@@ -58,6 +58,11 @@ month can also differ from its configuration on single days: how many people
 (`Month.markers`). `Schedule.task_on(task, day)` gives the task as it is that
 day, and every rule uses it.
 
+Tasks & Areas shows all of this as one board with two sides: the month at the
+top of the window (its usual tasks, then each of its events), and the typical
+month (its usual tasks, then each event type). An event and an event type are
+drawn by the same code, so they look and behave alike.
+
 ## Events
 
 An event can run from one month into the next: each month it touches keeps
@@ -70,6 +75,15 @@ main rota (grid and printouts) is decided by the event
 decides what is printed on the main rota; the Build grid still shows the other
 event tasks (marked "event rota only") since they must be staffed, unless hidden
 with the toolbar. The event's own rota always shows them all.
+
+An event can also give a usual task its own number of people a day during it
+(`Event.needs`: task id → people, 0 for not needed); on the event's days the
+task needs exactly that number (`demand.event_need`, the larger when two
+events name it), while closures and numbers typed for one day still win. Its
+type remembers such numbers (`EventType.needs`) and each new event of the type
+gets a copy (`month_setup.add_type_needs`); events already planned keep
+theirs. When a number goes down, the placements are settled as when a task's
+number is lowered (`month_setup.settle_places`).
 
 ## Printing
 

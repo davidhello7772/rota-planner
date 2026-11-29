@@ -268,12 +268,13 @@ def _event_task(set_id: str, area: str, name: str, start: str, end: str, people:
                 piece_of=f"{set_id}-{_slug(name)}-times" if piece else None)
 
 
-# Kinds of event, with the tasks they need on top of the usual ones.
+# Kinds of event, with the tasks they need on top of the usual ones, and the
+# usual tasks that need another number of people during them (0: not needed).
 EVENT_TYPES = [
     EventType(id="type-retreat", name="Retreat", tasks_on_main_rota=True, tasks=[
         _event_task("type-retreat", "refreshment", "Hot chocolate", "20:30", "21:15", 2, "first"),
         _event_task("type-retreat", "desk", "Retreat registration", "16:00", "19:00", 1, "first"),
-    ]),
+    ], needs={"task-supper-kitchen-helper": 2}),
     EventType(id="type-festival", name="Festival", big=True, tasks_on_main_rota=False, tasks=[
         # One task in two times: busier first thing, quieter later.
         _event_task("type-festival", "desk", "Registration desk", "08:00", "10:00", 3, "all", piece=1),
@@ -281,7 +282,7 @@ EVENT_TYPES = [
         _event_task("type-festival", "hosting", "Car park stewards", "08:30", "10:30", 2, "all"),
         _event_task("type-festival", "shop", "Market stall", "12:30", "14:30", 2, "not_first"),
         _event_task("type-festival", "housekeeping", "Final clean-up", "", "", 4, "last"),
-    ]),
+    ], needs={"task-lunch-cook": 2, "task-cafe-lunch-shift": 0}),  # the market stall feeds the visitors
 ]
 
 
@@ -409,15 +410,23 @@ def demo_month(catalog: Catalog, people: List[Person], settings: Settings, rng: 
     month = create_month(catalog, DEMO_YEAR, DEMO_MONTH)
     month.events = [
         Event(id="event-mini-break", name="Weekend retreat", start="2026-12-11", end="2026-12-13", type_id="type-retreat"),
+        Event(id="event-open-day", name="Open day", start="2026-12-19", end="2026-12-19"),
         Event(id="event-winter", name="Winter festival", start="2026-12-24", end="2026-12-27", big=True,
               type_id="type-festival"),
         Event(id="event-new-year", name="New Year retreat", start="2026-12-30", end="2027-01-02", big=True,
               type_id="type-retreat"),
     ]
     for event in month.events:
-        event_type = next(t for t in EVENT_TYPES if t.id == event.type_id)
+        event_type = next((t for t in EVENT_TYPES if t.id == event.type_id), None)
+        if event_type is None:
+            continue
         event.tasks_on_main_rota = event_type.tasks_on_main_rota
         month_setup.add_type_tasks(month, event.id, event_type, catalog.areas)
+        month_setup.add_type_needs(month, event.id, event_type)
+    # One task changed for this event only (the type still says 2).
+    hot_chocolate = next(t for t in month_setup.event_tasks(month, "event-mini-break") if t.name == "Hot chocolate")
+    hot_chocolate.headcount = {"default": 3}
+    _add_open_day_tasks(month, catalog)
     month.markers = [
         Marker(id="marker-volunteers", kind="offrota", label="Volunteers’ day",
                start="2026-12-07", end="2026-12-07"),
@@ -431,6 +440,20 @@ def demo_month(catalog: Catalog, people: List[Person], settings: Settings, rng: 
     _fill_part_of_the_rest(month, people, settings, rng)
     _add_showcase_cases(month, people, settings)
     return month
+
+
+def _add_open_day_tasks(month: Month, catalog: Catalog) -> None:
+    """An event of no type, with tasks of its own: one in two times, one simple."""
+    month_setup.save_event_task(month, catalog, {
+        "event_id": "event-open-day", "name": "Welcome table", "area_id": "area-hosting",
+        "skill_id": "skill-visitor-hosting", "event_days": "all",
+        "times": [{"start": "10:00", "end": "12:00", "people": 2}, {"start": "12:00", "end": "14:00", "people": 1}],
+    })
+    month_setup.save_event_task(month, catalog, {
+        "event_id": "event-open-day", "name": "Car park", "area_id": "area-hosting",
+        "skill_id": "skill-steward", "event_days": "all",
+        "times": [{"start": "09:30", "end": "11:30", "people": 1}],
+    })
 
 
 def _fill_part_of_the_rest(month: Month, people: List[Person], settings: Settings, rng: random.Random) -> None:

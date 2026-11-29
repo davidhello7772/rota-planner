@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rotaplanner import checks, demo, month_setup, months, view
+from rotaplanner import checks, demand, demo, month_setup, months, transfer, view
 from rotaplanner import eligibility as rules
 from rotaplanner.model import Assignment, Month, Regular, Settings
 from rotaplanner.schedule import Schedule
@@ -325,6 +325,41 @@ class StoreTest(unittest.TestCase):
             states = [s.state for s in checks.all_statuses(Schedule(month, ppl, store.load_settings())).values()]
             self.assertEqual(states.count(checks.CONFLICT), 1)  # the one shown on purpose
             self.assertEqual(states.count(checks.FORCED), 1)
+
+    def test_demo_shows_every_kind_of_event(self):
+        """Numbers for usual tasks (on the types, and brought to the events), an event
+        of no type with tasks of its own (one in two times), a task changed for its event."""
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp))
+            demo.build_demo(store)
+            catalog, month = store.load_catalog(), store.load_month("2026-12")
+            transfer.checked(transfer._documents(store))  # the demo is data the program accepts
+        types = {t.id: t for t in catalog.event_types}
+        events = {e.id: e for e in month.events}
+        festival = types["type-festival"]
+        self.assertIn(0, festival.needs.values())  # "not needed during it"
+        self.assertTrue(any(n > 1 for n in festival.needs.values()))
+        for event in month.events:
+            if event.type_id:
+                self.assertEqual(event.needs, types[event.type_id].needs, event.name)
+        usual = {t.id for t in month.tasks if not t.event_id}
+        self.assertTrue(all(task_id in usual for e in month.events for task_id in e.needs))
+        required = demand.required(month)  # on a Thursday of the festival: 2 lunch cooks, no cafe at lunch
+        self.assertEqual(required[("task-lunch-cook", "2026-12-24")], festival.needs["task-lunch-cook"])
+        self.assertEqual(required[("task-cafe-lunch-shift", "2026-12-23")], 1)  # the day before: as usual
+        self.assertNotIn(("task-cafe-lunch-shift", "2026-12-24"), required)
+
+        open_day = events["event-open-day"]
+        self.assertIsNone(open_day.type_id)
+        own = month_setup.event_tasks(month, open_day.id)
+        kinds = {month_setup.origin(month, t, catalog.event_types)["kind"] for t in own}
+        self.assertEqual(kinds, {"event"})
+        in_two_times = [t for t in own if t.piece_of]
+        self.assertEqual(len(in_two_times), 2)
+        self.assertEqual(len({t.piece_of for t in in_two_times}), 1)
+        self.assertGreater(len(own), len(in_two_times))
+        retreat = month_setup.event_tasks(month, "event-mini-break")
+        self.assertTrue(any(month_setup.origin(month, t, catalog.event_types)["changed"] for t in retreat))
 
 
 if __name__ == "__main__":
