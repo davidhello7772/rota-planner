@@ -19,7 +19,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple, Union
 
-from . import availability, editing, emails, mail, month_setup, months, people_import, report, solver, transfer, view
+from . import availability, demand, editing, emails, mail, month_setup, months, people_import, report, solver, transfer, view
 from .exporters import documents, pdf, personal, sheet, versions, xlsx_rota
 from .history import AUTO, VERSION, History, Step, unpack
 from .model import (
@@ -458,7 +458,40 @@ class App:
             tasks.append({**entry, "from_type": month_setup.from_type(pieces[0], event_type),
                           # A task of its type, no longer as the type has it (the type changed since, or this copy did).
                           "changed": where["changed"], "origin": where})
-        return {**event.to_dict(), "type_name": event_type.name if event_type else None, "tasks": tasks}
+        return {**event.to_dict(), "type_name": event_type.name if event_type else None, "tasks": tasks,
+                **self._usual_rows(month, event_type, demand.event_needs(event),
+                                   lambda task: month_setup.usually_text(month, task, event),
+                                   lambda task_id: month_setup.need_origin(event, event_type, task_id))}
+
+    @staticmethod
+    def _usual_rows(config: editing.TaskConfig, event_type: Any, needs: Dict[str, int],
+                    usually: Callable[[Task], str], origin: Optional[Callable[[str], Json]] = None) -> Json:
+        """The usual tasks an event (or an event type) gives a number, and the others
+        it could give one, as the screens show them (every word made here):
+
+        ``"usual"``: one row per usual task in use that it names, in the order of the
+        areas and tasks; ``"usual_choices"``: the usual tasks in use it does not name,
+        by area (the "+ A usual task…" menu). ``usually`` says what the task needs
+        without that number ("2", "1–2", "none")."""
+        live = [t for a in config.areas if not a.archived for t in config.tasks
+                if t.area_id == a.id and editing.live_usual_task(config, t.id) is not None]
+        areas = {a.id: a for a in config.areas}
+        rows, choices = [], []
+        for task in live:
+            area = areas[task.area_id]
+            name = f"{task.name} {task.time_text()}" if task.piece_of else task.name
+            said = usually(task)
+            if task.id in needs:
+                row = {"task_id": task.id, "name": name, "area_id": area.id, "area": area.name, "color": area.color,
+                       "people": needs[task.id], "text": month_setup.need_text(needs[task.id], said), "usually": said}
+                if origin is not None:
+                    row["origin"] = origin(task.id)
+                rows.append(row)
+                continue
+            if not choices or choices[-1]["area_id"] != area.id:
+                choices.append({"area_id": area.id, "area": area.name, "color": area.color, "tasks": []})
+            choices[-1]["tasks"].append({"task_id": task.id, "name": name, "usually": said})
+        return {"usual": rows, "usual_choices": choices}
 
     @staticmethod
     def _area_event_tasks(month: Month) -> Dict[str, List[Json]]:
@@ -498,9 +531,24 @@ class App:
                 "days_text": EVENT_TASK_DAYS.get(task.event_days, "")}
 
     def _event_types_json(self) -> List[Json]:
-        return [{"id": t.id, "name": t.name, "big": t.big, "tasks_on_main_rota": t.tasks_on_main_rota,
-                 "tasks": [entry for _, entry in self._event_tasks_json(t.tasks, self.catalog)]}
-                for t in self.catalog.event_types]
+        def usually(task: Task) -> str:
+            return demand.usual_need(task)["text"] or "none"
+
+        types = []
+        for event_type in self.catalog.event_types:
+            needs = demand.event_needs(event_type)
+            entry = {"id": event_type.id, "name": event_type.name, "big": event_type.big,
+                     "tasks_on_main_rota": event_type.tasks_on_main_rota,
+                     "tasks": [entry for _, entry in self._event_tasks_json(event_type.tasks, self.catalog)],
+                     **self._usual_rows(self.catalog, event_type, needs, usually)}
+            # Numbers for tasks the typical month does not have (or no longer uses): kept, since a
+            # month copied from another may have those tasks, and an event of the type gets them there.
+            elsewhere = sum(1 for task_id in needs if editing.live_usual_task(self.catalog, task_id) is None)
+            entry["usual_elsewhere"] = {"count": elsewhere, "text": (
+                "Also 1 number for a task the typical month does not have." if elsewhere == 1 else
+                f"Also {elsewhere} numbers for tasks the typical month does not have.")} if elsewhere else None
+            types.append(entry)
+        return types
 
     def _setup_change(self, month_id: str, change: Callable[[Month], Any], label: Label = "Change") -> Json:
         return self._change(month_id, lambda month: change(month) is not False, answer=self.month_setup, label=label)
@@ -524,18 +572,28 @@ class App:
             event_type = next((t for t in self.catalog.event_types if t.id == event.type_id), None)
             if event_type is not None and event.type_id != type_before:
                 added, left_out = month_setup.add_type_tasks(month, event.id, event_type, self.catalog.areas)
-                given.append((event_type.name, added, left_out))
+                given.append((event_type.name, added, left_out, *month_setup.add_type_needs(month, event.id, event_type)))
 
         def label() -> str:
             text = f"Event {verb}: {saved[0].name}"
             if not given:
                 return text
-            name, added, left_out = given[0]
+            name, added, left_out, numbers, numbers_out, taken_off = given[0]
             if added and verb == "added":
                 text += f", with {_count(added, 'task')} of “{name}”"
+                text += f" and its numbers for {_count(numbers, 'usual task')}" if numbers else ""
+                text += _left_out_text(left_out, name, added)
             elif added:
                 text += f"; {_count(added, 'task')} of “{name}” added"
-            return text + _left_out_text(left_out, name, added)
+                text += f", and its numbers for {_count(numbers, 'usual task')}" if numbers else ""
+                text += _left_out_text(left_out, name, added)
+            else:
+                if numbers and verb == "added":
+                    text += f", with the numbers of “{name}” for {_count(numbers, 'usual task')}"
+                elif numbers:
+                    text += f"; the numbers of “{name}” for {_count(numbers, 'usual task')} added"
+                text += _left_out_text(left_out, name, added)
+            return text + _numbers_out_text(numbers_out) + _taken_off_text(taken_off)
 
         since = self.history.top(month_id)
         self._setup_change(month_id, change, label=label)
@@ -620,31 +678,43 @@ class App:
         counts, typed = [], []
 
         def change(month: Month) -> bool:
-            counts.append(month_setup.add_type_tasks(month, event_id, event_type, self.catalog.areas))
+            counts.append(month_setup.add_type_tasks(month, event_id, event_type, self.catalog.areas)
+                          + month_setup.add_type_needs(month, event_id, event_type))
             event = next(e for e in month.events if e.id == event_id)
             if not event.type_id:
                 event.type_id = event_type.id
                 typed.append(True)
-            return counts[0][0] > 0 or bool(typed)
+            return counts[0][0] > 0 or counts[0][2] > 0 or bool(typed)
 
         def label() -> str:
-            added, left_out = counts[0]
+            added, left_out, numbers, numbers_out, taken_off = counts[0]
             name = self._item(month_id, "events", event_id).name
             if added:
                 text = f"{_count(added, 'task')} of “{event_type.name}” added to {name}"
+                text += f", with its numbers for {_count(numbers, 'usual task')}" if numbers else ""
+                text += _left_out_text(left_out, event_type.name, added)
+            elif numbers:
+                text = f"The numbers of “{event_type.name}” for {_count(numbers, 'usual task')} added to {name}"
+                text += _left_out_text(left_out, event_type.name, added)
             else:
-                text = f"{name} set as a “{event_type.name}” event"
-            return text + _left_out_text(left_out, event_type.name, added)
+                text = f"{name} set as a “{event_type.name}” event" + _left_out_text(left_out, event_type.name, added)
+            return text + _numbers_out_text(numbers_out) + _taken_off_text(taken_off)
 
         since = self.history.top(month_id)
         self._setup_change(month_id, change, label=label)
-        added, left_out = counts[0]
-        if left_out and not added and not typed:
+        added, left_out, numbers, numbers_out, _ = counts[0]
+        if (left_out or numbers_out) and not added and not numbers and not typed:
             # Nothing changed, so no step to say it: the coordinator is told why here.
-            raise ApiError(HTTPStatus.BAD_REQUEST, f"The tasks of “{event_type.name}” it does not have yet "
-                                                   f"could not be added: {_left_out_why(left_out)}.")
+            why = []
+            if left_out:
+                why.append(f"The tasks of “{event_type.name}” it does not have yet "
+                           f"could not be added: {_left_out_why(left_out)}.")
+            if numbers_out:
+                why.append(f"The numbers of “{event_type.name}” could not be added: {_numbers_out_why(numbers_out)}.")
+            raise ApiError(HTTPStatus.BAD_REQUEST, " ".join(why))
         result = self._after_linked_change(month_id, "events", event_id, since)
         result["added"], result["left_out"] = added, left_out
+        result["needs_added"], result["needs_left_out"] = numbers, numbers_out
         return result
 
     def save_event_as_type(self, month_id: str, body: Json) -> Json:
@@ -666,6 +736,73 @@ class App:
         self._setup_change(month_id, mark, label=lambda: f"{self._item(month_id, 'events', event_id).name} "
                                                          f"set as a “{event_type.name}” event")
         return self._after_linked_change(month_id, "events", event_id, since)
+
+    # -- usual tasks during an event: "during Winter festival, Lunch cook needs 4" --
+
+    def save_event_need(self, month_id: str, body: Json) -> Json:
+        """How many people a usual task needs during an event (``people``: a number,
+        0 for not needed, None for back to usual), in one step of the month. With
+        ``for_type``, the event's type keeps the number for every new event of the
+        type, after the month's step (Undo takes back the event's number only)."""
+        event_id, task_id = str(body.get("event_id")), str(body.get("task_id"))
+        event = self._item(month_id, "events", event_id)
+        if event is None:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Unknown event.")
+        event_type = None
+        if body.get("for_type"):
+            event_type = next((t for t in self.catalog.event_types if t.id == event.type_id), None)
+            if event_type is None:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "This event has no type to keep the number for.")
+        task = next((t for t in self.month(month_id).tasks if t.id == task_id), None)
+        people = body.get("people")
+        done: List[Json] = []
+
+        def label() -> str:
+            count = done[0]["people"]
+            what = "back to usual" if count is None else "not needed" if count == 0 else str(count)
+            return (f"{task.name if task else 'A task'}: {what} during {event.name}"
+                    + _taken_off_text(done[0]["taken_off"]))
+
+        since = self.history.top(month_id)
+        self._setup_change(month_id, lambda m: done.append(month_setup.set_event_need(m, event_id, task_id, people))
+                           or done[0]["changed"], label=label)
+        result = self._after_linked_change(month_id, "events", event_id, since)
+        beyond = done[0]["beyond"]
+        result["need"] = {"taken_off": done[0]["taken_off"], "beyond": beyond, "text": (
+            f"{_count(beyond, 'person', 'people')} placed by hand {'is' if beyond == 1 else 'are'} now beyond "
+            f"the number: they stay, flagged on the rota." if beyond else "")}
+        if event_type is None:
+            return result
+        quoted = f"“{event_type.name}”"
+        count = done[0]["people"]
+        if count is not None and editing.live_usual_task(self.catalog, task_id) is None:
+            # A task of this month only: the type keeps numbers for the typical month's tasks.
+            result["for_type"] = {"changed": False, "text": f"Not kept for every new {quoted}: the typical month "
+                                                            f"has no {task.name if task else 'such'} task"}
+            return result
+        kept = dict(event_type.needs)
+        changed = editing.set_type_need(self.catalog, event_type.id, task_id, count)
+        if changed:
+            try:
+                self.store.save_catalog(self.catalog)
+            except Exception:
+                event_type.needs = kept
+                raise
+            # Where each number comes from (as its type's…) is said against the type as it is now.
+            result = {**self.month_setup(month_id), "missing_months": result["missing_months"], "need": result["need"]}
+        if not changed:
+            text = f"The {quoted} type already says so"
+        elif count is None:
+            text = f"Every new {quoted} will be as usual"
+        else:
+            text = f"Every new {quoted} will get it"
+        result["for_type"] = {"changed": changed, "text": text}
+        return result
+
+    def save_type_need(self, body: Json) -> Json:
+        """How many people a usual task needs during every new event of a type (None: as usual)."""
+        editing.set_type_need(self.catalog, body.get("type_id"), body.get("task_id"), body.get("people"))
+        return self._save_setup(catalog=True)
 
     # Event types, edited on their own (Tasks & Areas): they live in the catalog.
 
@@ -1824,6 +1961,22 @@ def _left_out_text(left_out: int, type_name: str, added: int) -> str:
 
 def _left_out_why(left_out: int) -> str:
     return f"{'its' if left_out == 1 else 'their'} area no longer exists"
+
+
+def _numbers_out_text(numbers_out: int) -> str:
+    """The numbers of an event type for usual tasks this month does not have:
+    " · 1 number left out: the task it is for is not in this month"."""
+    return f" · {_count(numbers_out, 'number')} left out: {_numbers_out_why(numbers_out)}" if numbers_out else ""
+
+
+def _numbers_out_why(numbers_out: int) -> str:
+    return ("the task it is for is not in this month" if numbers_out == 1
+            else "the tasks they are for are not in this month")
+
+
+def _taken_off_text(taken_off: int) -> str:
+    """Regular-week placements a lower number took off: " · 2 placements taken off"."""
+    return f" · {_count(taken_off, 'placement')} taken off" if taken_off else ""
 
 
 def month_in_preparation(ids: List[str], today: date) -> Optional[str]:

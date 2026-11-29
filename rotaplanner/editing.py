@@ -645,6 +645,37 @@ def order_type_tasks(catalog: Catalog, type_id: str, ids: List[str]) -> None:
     tasks[:] = keep_pieces_together(tasks)
 
 
+def live_usual_task(config: TaskConfig, task_id: Any) -> Optional[Task]:
+    """A usual task of a configuration (not an event's) that is in use: neither it
+    nor its area archived. Only such a task can be given a number during an event."""
+    archived = {a.id for a in config.areas if a.archived}
+    return next((t for t in config.tasks if t.id == task_id and t.event_id is None and not t.archived
+                 and t.area_id not in archived), None)
+
+
+def event_need_number(people: Any) -> Optional[int]:
+    """The number of people a usual task needs during an event, as typed: a whole
+    number from 0 (not needed) to ``MAX_HEADCOUNT``; None or "" for "as usual"."""
+    return whole({"people": people}, "people", 0, MAX_HEADCOUNT, "Number of people")
+
+
+def set_type_need(catalog: Catalog, type_id: Any, task_id: Any, people: Any) -> bool:
+    """Say how many people a usual task needs during every new event of a type
+    (``EventType.needs``); None or "" removes the number. A number is for a usual
+    task of the typical month in use; removing takes any id (a task gone since).
+    Returns whether anything changed."""
+    event_type = _event_type(catalog, type_id)
+    count = event_need_number(people)
+    if count is None:
+        return event_type.needs.pop(str(task_id), None) is not None
+    if live_usual_task(catalog, task_id) is None:
+        raise ValueError("Unknown task.")
+    if event_type.needs.get(task_id) == count:
+        return False
+    event_type.needs[task_id] = count
+    return True
+
+
 def duplicate_task(config: TaskConfig, task_id: str) -> Task:
     original = next((t for t in config.tasks if t.id == task_id), None)
     if original is None:

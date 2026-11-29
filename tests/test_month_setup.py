@@ -1,7 +1,7 @@
 import unittest
 
 from rotaplanner import availability, demand, editing, month_setup, months
-from rotaplanner.model import Area, Assignment, EventType, Regular, Settings, Task
+from rotaplanner.model import Area, Assignment, Event, EventType, Regular, Settings, Task
 
 from . import helpers as h
 
@@ -174,6 +174,140 @@ class NeedTest(unittest.TestCase):
         self.assertIsNone(demand.day_need(self.month, self.tasks["lunch"], "2026-12-25", 0))
 
 
+    def test_a_day_lowered_or_raised_by_its_event_says_which(self):
+        festival = month_setup.save_event(self.month, {"name": "Winter festival", "start": "2026-12-04", "end": "2026-12-06"})
+        festival.needs = {"lunch": 4, "supper": 0, "helper": 2}
+        self.assertEqual(self.day("lunch", "2026-12-04"),
+                         {"count": 4, "title": "4 people needed this day (usually 1): Winter festival."})
+        self.assertEqual(demand.day_need(self.month, self.tasks["supper"], "2026-12-04", 0),
+                         {"count": 0, "title": "Nobody needed this day (usually 1): Winter festival."})
+        self.assertEqual(self.day("helper", "2026-12-04"),   # a Friday: usually nobody
+                         {"count": 2, "title": "2 people needed this day (usually none): Winter festival."})
+        self.assertIsNone(self.day("helper", "2026-12-05"))   # a Saturday: 2, as usual
+        months.set_headcount(self.month, "lunch", "2026-12-06", 3)   # a number by hand still reads as before
+        self.assertEqual(self.day("lunch", "2026-12-06"),
+                         {"count": 3, "title": "3 people needed this day (usually 1): set by hand."})
+        month_setup.save_marker(self.month, {"kind": "closed", "label": "Closed", "start": "2026-12-05"})
+        self.assertIsNone(demand.day_need(self.month, self.tasks["supper"], "2026-12-05", 0))   # the closure says it
+
+    def test_the_name_of_the_task_says_its_number_during_an_event(self):
+        events = [Event("a", "Winter festival", "2026-12-04", "2026-12-06", needs={"lunch": 4, "night": 1}),
+                  Event("b", "Silent retreat.", "2026-12-18", "2026-12-20", needs={"lunch": 0})]
+        self.assertEqual(demand.usual_need(self.tasks["lunch"], events), {
+            "text": "1", "title": "Needs 1 person a day. 4 people during Winter festival. Not needed during Silent retreat."})
+        self.assertEqual(demand.usual_need(self.tasks["night"], events)["title"],
+                         "Needs 1 person a day. 1 person during Winter festival.")
+        self.assertEqual(demand.usual_need(self.tasks["supper"], events), demand.usual_need(self.tasks["supper"]))
+        never = Task("lunch", "kitchen", "Lunch cook", headcount={})   # never needed, but during the festival
+        self.assertEqual(demand.usual_need(never, events), {"text": "", "title": "4 people during Winter festival. "
+                                                                                "Not needed during Silent retreat."})
+        of_event = Task("lunch", "kitchen", "Lunch cook", headcount={"default": 2}, event_id="a")
+        self.assertEqual(demand.usual_need(of_event, events), demand.usual_need(of_event))   # not a usual task
+
+
+class EventNeedsTest(unittest.TestCase):
+    """During an event, a usual task needs another number of people (``Event.needs``)."""
+
+    def setUp(self):
+        self.catalog = h.catalog()
+        self.month = h.month(self.catalog)
+        self.festival = month_setup.save_event(self.month, {"name": "Winter festival", "start": "2026-12-04",
+                                                            "end": "2026-12-06"})
+
+    def set(self, task_id, people):
+        return month_setup.set_event_need(self.month, self.festival.id, task_id, people)
+
+    def test_set_change_and_remove(self):
+        self.assertEqual(self.set("lunch", 4), {"changed": True, "people": 4, "taken_off": 0, "beyond": 0})
+        self.assertEqual(demand.required(self.month)[("lunch", "2026-12-05")], 4)
+        self.assertFalse(self.set("lunch", 4)["changed"])   # already so
+        self.assertTrue(self.set("lunch", "2")["changed"])
+        self.assertEqual(self.festival.needs, {"lunch": 2})
+        self.set("lunch", 0)
+        self.assertNotIn(("lunch", "2026-12-05"), demand.required(self.month))
+        self.assertEqual(self.set("lunch", None), {"changed": True, "people": None, "taken_off": 0, "beyond": 0})
+        self.assertEqual((self.festival.needs, demand.required(self.month)[("lunch", "2026-12-05")]), ({}, 1))
+        self.assertFalse(self.set("lunch", "")["changed"])   # already as usual
+        self.festival.needs["gone"] = 3   # a task this month no longer has: it can always be removed
+        self.assertTrue(self.set("gone", None)["changed"])
+        self.assertEqual(self.festival.needs, {})
+
+    def test_refuses_event_tasks_archived_tasks_and_bad_numbers(self):
+        desk = month_setup.save_event_task(self.month, self.catalog, {"event_id": self.festival.id, "name": "Desk",
+                                                                      "area_id": "kitchen"})[0]
+        next(t for t in self.month.tasks if t.id == "breakfast").archived = True
+        for task_id in (desk.id, "breakfast", "gone"):
+            with self.assertRaises(ValueError, msg=task_id) as caught:
+                self.set(task_id, 2)
+            self.assertEqual(str(caught.exception), "Unknown task.")
+        for bad, words in ((31, "between 0 and 30"), (-1, "between 0 and 30"), (2.5, "whole number"),
+                           ("many", "must be a number")):
+            with self.assertRaises(ValueError, msg=str(bad)) as caught:
+                self.set("lunch", bad)
+            self.assertIn(words, str(caught.exception))
+        with self.assertRaises(ValueError):
+            month_setup.set_event_need(self.month, "no-such-event", "lunch", 2)
+        self.assertEqual(self.festival.needs, {})
+
+    def test_a_lower_number_moves_people_down_and_frees_regulars_only(self):
+        # The helper needs 3 on the festival's days (its "Event day" number).
+        self.month.assignments = [
+            Assignment("helper", "2026-12-04", 1, person_id="ana", source="regular"),   # moves down to 0
+            Assignment("helper", "2026-12-05", 0, person_id="ben", source="regular"),
+            Assignment("helper", "2026-12-05", 2, person_id="cleo"),                     # by hand: stays, beyond
+            Assignment("helper", "2026-12-06", 0, person_id="ana"),
+            Assignment("helper", "2026-12-06", 1, person_id="ben", source="regular"),   # taken off
+            Assignment("helper", "2026-12-06", 2, person_id="cleo", source="regular", locked=True),   # locked: stays
+            Assignment("helper", "2026-12-07", 0, person_id="ben", source="regular"),   # not a festival day: untouched
+        ]
+        self.assertEqual(self.set("helper", 1), {"changed": True, "people": 1, "taken_off": 1, "beyond": 2})
+        self.assertEqual(sorted((a.date[-2:], a.position, a.person_id) for a in self.month.assignments),
+                         [("04", 0, "ana"), ("05", 0, "ben"), ("05", 2, "cleo"), ("06", 0, "ana"), ("06", 2, "cleo"),
+                          ("07", 0, "ben")])
+
+    def test_a_type_gives_its_numbers_and_says_what_it_left_out(self):
+        festival_type = EventType("t", "Festival", needs={"lunch": 3, "supper": 0, "gone": 2, "breakfast": 2})
+        next(t for t in self.month.tasks if t.id == "breakfast").archived = True
+        self.festival.needs = {"lunch": 5}   # what the event already says stays
+        self.month.assignments = [Assignment("supper", "2026-12-05", 0, person_id="ben", source="regular")]
+        self.assertEqual(month_setup.add_type_needs(self.month, self.festival.id, festival_type), (1, 2, 1))
+        self.assertEqual(self.festival.needs, {"lunch": 5, "supper": 0})
+        self.assertEqual(self.month.assignments, [])
+        self.assertEqual(month_setup.add_type_needs(self.month, self.festival.id, festival_type), (0, 2, 0))
+
+    def test_an_event_kept_as_a_type_keeps_its_numbers(self):
+        self.set("lunch", 4)
+        self.set("supper", 0)
+        self.festival.needs["gone"] = 2   # a task this month does not have: not for the type
+        festival_type = month_setup.type_from_event(self.month, self.festival.id, "Festival")
+        self.assertEqual((festival_type.tasks, festival_type.needs), ([], {"lunch": 4, "supper": 0}))
+        festival_type.needs["lunch"] = 9
+        self.assertEqual(self.festival.needs["lunch"], 4)   # a copy
+        quiet = month_setup.save_event(self.month, {"name": "Quiet day", "start": "2026-12-10"})
+        with self.assertRaises(ValueError):   # nothing of its own to keep
+            month_setup.type_from_event(self.month, quiet.id, "Quiet")
+
+    def test_where_a_number_comes_from(self):
+        retreat = EventType("t", "Retreat", needs={"lunch": 3, "supper": 0, "night": 2})
+        self.festival.needs = {"lunch": 3, "supper": 2, "breakfast": 1}
+        origin = month_setup.need_origin
+        self.assertEqual(origin(self.festival, retreat, "lunch"), {"kind": "same", "text": "As every “Retreat”"})
+        self.assertEqual(origin(self.festival, retreat, "supper"),
+                         {"kind": "differs", "text": "Not needed in every new “Retreat”"})
+        self.assertEqual(origin(self.festival, retreat, "breakfast"), {"kind": "event", "text": "Only for Winter festival"})
+        self.assertEqual(origin(self.festival, retreat, "night"), {"kind": "type_only", "text": "Every new “Retreat” gets 2"})
+        self.assertEqual(origin(self.festival, None, "lunch"), {"kind": "event", "text": "Only for Winter festival"})
+
+    def test_moving_or_removing_the_event_settles_its_days(self):
+        self.set("lunch", 0)
+        self.month.assignments = [Assignment("lunch", "2026-12-11", 0, person_id="ana", source="regular")]
+        month_setup.save_event(self.month, {"id": self.festival.id, "name": "Winter festival", "start": "2026-12-11",
+                                            "end": "2026-12-12"})
+        self.assertEqual(self.month.assignments, [])   # the days it takes need nobody: the regular is taken off
+        self.assertTrue(month_setup.delete_event(self.month, self.festival.id))
+        self.assertEqual(demand.required(self.month)[("lunch", "2026-12-11")], 1)
+
+
 class OverTwoMonthsTest(unittest.TestCase):
     def test_months_spanned(self):
         self.assertEqual(month_setup.months_spanned("2026-12-28", "2027-01-03"), ["2026-12", "2027-01"])
@@ -199,6 +333,40 @@ class OverTwoMonthsTest(unittest.TestCase):
         self.assertNotIn(("lunch", "2027-01-02"), demand.required(january))
         with self.assertRaises(ValueError):
             month_setup.save_event(december, {"name": "Too long", "start": "2026-12-01", "end": "2027-03-01"})
+
+
+    def winter(self):
+        """A December, a January with Ana on Friday lunches (1 January 2027 is a Friday), and a
+        festival from 30 December to 2 January during which nobody cooks lunch."""
+        catalog = h.catalog()
+        catalog.regulars = [Regular("r", "ana", "lunch", "fri")]
+        december = h.month(catalog)
+        festival = month_setup.save_event(december, {"name": "Winter festival", "start": "2026-12-30", "end": "2027-01-02"})
+        month_setup.set_event_need(december, festival.id, "lunch", 0)
+        january = month_setup.new_month(catalog, december, 2027, 1, h.people(), Settings())
+        self.assertEqual([a.date for a in january.assignments if a.task_id == "lunch"][:2], ["2027-01-01", "2027-01-08"])
+        return december, festival, january
+
+    def test_numbers_follow_the_event_into_the_other_month(self):
+        december, festival, january = self.winter()
+        january.assignments.append(Assignment("lunch", "2027-01-02", 0, person_id="ben"))   # placed by hand
+        self.assertTrue(month_setup.sync_item(january, "events", festival.id, festival))
+        self.assertEqual(january.events[0].needs, {"lunch": 0})
+        self.assertIsNot(january.events[0].needs, festival.needs)   # a copy
+        self.assertNotIn(("lunch", "2027-01-01"), demand.required(january))
+        lunches = [(a.date, a.person_id) for a in january.assignments if a.task_id == "lunch"]
+        self.assertNotIn(("2027-01-01", "ana"), lunches)   # the regular is taken off
+        self.assertIn(("2027-01-02", "ben"), lunches)       # the choice made by hand stays
+        self.assertIn(("2027-01-08", "ana"), lunches)       # after the festival: as usual
+        festival.needs = {}   # back to usual, in December
+        self.assertTrue(month_setup.sync_item(january, "events", festival.id, festival))
+        self.assertEqual(demand.required(january)[("lunch", "2027-01-01")], 1)
+
+    def test_a_new_month_takes_them_and_frees_its_regulars(self):
+        december, festival, january = self.winter()
+        self.assertTrue(month_setup.take_linked_items(january, [december]))
+        self.assertEqual(january.events[0].needs, {"lunch": 0})
+        self.assertEqual([a.date for a in january.assignments if a.task_id == "lunch"][:1], ["2027-01-08"])
 
 
 class EventTasksTest(unittest.TestCase):
@@ -349,10 +517,10 @@ class OlderFilesTest(unittest.TestCase):
 
         from rotaplanner.model import SCHEMA_VERSION, Person
         from rotaplanner.store import Store, StoreError, migrate
-        self.assertEqual(SCHEMA_VERSION, 6)
+        self.assertEqual(SCHEMA_VERSION, 7)
         document = {"schema_version": 4, "people": [{"id": "ana", "name": "Ana B.", "max_tasks_per_day": 1}]}
         migrated = migrate(json.loads(json.dumps(document)))
-        self.assertEqual(migrated, dict(document, schema_version=6))  # nothing else changes
+        self.assertEqual(migrated, dict(document, schema_version=SCHEMA_VERSION))  # nothing else changes
         person = Person.from_dict(migrated["people"][0])
         self.assertIsNone(person.max_shifts_per_week)
         with tempfile.TemporaryDirectory() as tmp:
@@ -361,7 +529,7 @@ class OlderFilesTest(unittest.TestCase):
             ana.max_shifts_per_week = 2
             store.save_people([ana])
             saved = json.loads((Path(tmp) / "people.json").read_text())
-            self.assertEqual(saved["schema_version"], 6)
+            self.assertEqual(saved["schema_version"], SCHEMA_VERSION)
             self.assertEqual(saved["people"][0]["max_shifts_per_week"], 2)
             self.assertEqual(store.load_people()[0].max_shifts_per_week, 2)
         # What a program still at format 4 does with it: refuse, rather than drop the limit when saving.
@@ -380,6 +548,7 @@ class OlderFilesTest(unittest.TestCase):
         from pathlib import Path
 
         import rotaplanner.store as store_module
+        from rotaplanner.model import SCHEMA_VERSION
         from rotaplanner.store import Store, StoreError, migrate
         people = {"schema_version": 5, "people": [
             {"id": "ana", "name": "Ana B.", "target_hours": 6, "max_hours": 20},
@@ -387,8 +556,8 @@ class OlderFilesTest(unittest.TestCase):
             {"id": "cleo", "name": "Cleo D."}]}
         settings = {"schema_version": 5, "centre_name": "Demo centre", "default_target_hours": 15}
         # The step of format 5 changes nothing but the number: older targets are read in model.py.
-        self.assertEqual(migrate(json.loads(json.dumps(people))), dict(people, schema_version=6))
-        self.assertEqual(migrate(json.loads(json.dumps(settings))), dict(settings, schema_version=6))
+        self.assertEqual(migrate(json.loads(json.dumps(people))), dict(people, schema_version=SCHEMA_VERSION))
+        self.assertEqual(migrate(json.loads(json.dumps(settings))), dict(settings, schema_version=SCHEMA_VERSION))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "people.json").write_text(json.dumps(people))
@@ -402,15 +571,16 @@ class OlderFilesTest(unittest.TestCase):
             # the monthly targets stay readable.
             Store(root).email_salt()
             kept = json.loads((root / "people.json").read_text())
-            self.assertEqual((kept["schema_version"], kept["people"][0]["target_hours"]), (6, 6))
+            self.assertEqual((kept["schema_version"], kept["people"][0]["target_hours"]), (SCHEMA_VERSION, 6))
             self.assertEqual([p.target_hours_per_week for p in Store(root).load_people()], [1.5, None, None])
-            # Once saved, the files are format 6 with the weekly key only.
+            # Once saved, the files are of the current format with the weekly key only.
             store = Store(root)
             store.save_people(store.load_people())
             store.save_settings(store.load_settings())
             saved_people = json.loads((root / "people.json").read_text())
             saved_settings = json.loads((root / "settings.json").read_text())
-            self.assertEqual((saved_people["schema_version"], saved_settings["schema_version"]), (6, 6))
+            self.assertEqual((saved_people["schema_version"], saved_settings["schema_version"]),
+                             (SCHEMA_VERSION, SCHEMA_VERSION))
             self.assertEqual([p["target_hours_per_week"] for p in saved_people["people"]], [1.5, None, None])
             self.assertFalse(any("target_hours" in p for p in saved_people["people"]))
             self.assertEqual(saved_settings["default_target_hours_per_week"], 3.5)
@@ -423,6 +593,42 @@ class OlderFilesTest(unittest.TestCase):
             for document in (saved_people, saved_settings):
                 with self.assertRaises(StoreError):
                     migrate(dict(document))
+        finally:
+            store_module.SCHEMA_VERSION = original
+
+
+    def test_format_6_events_have_no_numbers_and_older_programs_refuse_format_7(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        import rotaplanner.store as store_module
+        from rotaplanner.model import SCHEMA_VERSION, Catalog, Month
+        from rotaplanner.store import Store, StoreError, migrate
+        document = {"schema_version": 6, "id": "2026-12", "year": 2026, "month": 12,
+                    "events": [{"id": "e1", "name": "Festival", "start": "2026-12-04", "end": "2026-12-06"}]}
+        migrated = migrate(json.loads(json.dumps(document)))
+        self.assertEqual(migrated, dict(document, schema_version=SCHEMA_VERSION))   # nothing else changes
+        self.assertEqual(Month.from_dict(migrated).events[0].needs, {})
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp))
+            month = Month.from_dict(migrated)
+            month.events[0].needs = {"lunch": 4}
+            store.save_month(month)
+            catalog = Catalog(event_types=[EventType("t", "Festival", needs={"lunch": 0})])
+            store.save_catalog(catalog)
+            saved = json.loads((Path(tmp) / "months" / "2026-12.json").read_text())
+            saved_catalog = json.loads((Path(tmp) / "catalog.json").read_text())
+            self.assertEqual((saved["schema_version"], saved["events"][0]["needs"]), (7, {"lunch": 4}))
+            self.assertEqual(store.load_month("2026-12").events[0].needs, {"lunch": 4})
+            self.assertEqual(store.load_catalog().event_types[0].needs, {"lunch": 0})
+        # What a program still at format 6 does with them: refuse, rather than drop the numbers when saving.
+        original = store_module.SCHEMA_VERSION
+        store_module.SCHEMA_VERSION = 6
+        try:
+            for older in (saved, saved_catalog):
+                with self.assertRaises(StoreError):
+                    migrate(dict(older))
         finally:
             store_module.SCHEMA_VERSION = original
 

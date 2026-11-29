@@ -31,7 +31,7 @@ from .model import (
     parse_date,
     week_start,
 )
-from .months import apply_regulars
+from .months import apply_regulars, compact_days
 from .schedule import Schedule
 
 Json = Dict[str, Any]
@@ -108,6 +108,7 @@ def save_event(month: Month, data: Json) -> Event:
     start, end = _dates(month, data)
     event = next((e for e in month.events if e.id == data.get("id")), None)
     created = event is None
+    days_before = [] if created else event.dates()
     if event is None:
         event = Event(id=new_id("event"), name=name, start=start, end=end)
         month.events.append(event)
@@ -120,15 +121,22 @@ def save_event(month: Month, data: Json) -> Event:
     elif created:
         event.tasks_on_main_rota = not event.big
     month.events.sort(key=lambda e: (e.start, e.end))
+    if demand.event_needs(event) and days_before != event.dates():
+        # The days it leaves or takes need another number of its usual tasks.
+        settle_places(month, demand.event_needs(event), set(days_before) | set(event.dates()))
     return event
 
 
 def delete_event(month: Month, event_id: str) -> bool:
-    """Remove an event, with its own tasks and whoever was placed on them."""
-    before = len(month.events)
+    """Remove an event, with its own tasks and whoever was placed on them. Its
+    days go back to the usual numbers of the usual tasks it named."""
+    gone = [e for e in month.events if e.id == event_id]
     month.events = [e for e in month.events if e.id != event_id]
     drop_tasks(month, {t.id for t in event_tasks(month, event_id)})
-    return len(month.events) != before
+    for event in gone:
+        if demand.event_needs(event):
+            settle_places(month, demand.event_needs(event), event.dates())
+    return bool(gone)
 
 
 # --------------------------------------------------------------------------
@@ -248,6 +256,121 @@ def _bring_back(month: Month, area_id: str) -> None:
         area.archived = False
 
 
+# --------------------------------------------------------------------------
+# Usual tasks during an event: "during Winter festival, Lunch cook needs 4
+# people a day" (``Event.needs``; 0: not needed). The event's type remembers
+# such numbers for the next events of the type (``EventType.needs``).
+# --------------------------------------------------------------------------
+
+
+def settle_places(month: Month, task_ids: Iterable[str], dates: Iterable[str]) -> Tuple[int, int]:
+    """After the need of these tasks changed on these days (of this month only):
+    people move down into the places left, then regular-week placements beyond
+    the need are taken off; people placed by hand stay, beyond the number
+    (flagged on the rota), as when a task's number is lowered.
+    Returns ``(taken_off, still_beyond)``."""
+    wanted = set(dates)
+    days = [iso for iso in month.dates() if iso in wanted]
+    known = {t.id for t in month.tasks}
+    tasks = [t for t in dict.fromkeys(task_ids) if t in known]
+    if not days or not tasks:
+        return 0, 0
+    for task_id in tasks:
+        compact_days(month, task_id, days)
+    taken_off = drop_unneeded_regulars(month, tasks, days)
+    needed = demand.required(month)
+    beyond = sum(1 for a in month.assignments
+                 if a.task_id in tasks and a.date in wanted and a.position >= needed.get((a.task_id, a.date), 0))
+    return taken_off, beyond
+
+
+def set_event_need(month: Month, event_id: Any, task_id: Any, people: Any) -> Json:
+    """During an event, a usual task needs ``people`` a day (0: not needed), on
+    every day of the event; None or "" goes back to the task's usual number
+    (any id can be removed, a task gone since too). The event's days in this
+    month are settled (``settle_places``).
+
+    Returns ``{"changed", "people", "taken_off", "beyond"}``; nothing changes
+    when the event already says so.
+    """
+    event = _event(month, event_id)
+    count = editing.event_need_number(people)
+    unchanged = {"changed": False, "people": count, "taken_off": 0, "beyond": 0}
+    if count is None:
+        if str(task_id) not in event.needs:
+            return unchanged
+        del event.needs[str(task_id)]
+    else:
+        if editing.live_usual_task(month, task_id) is None:
+            raise ValueError("Unknown task.")
+        if event.needs.get(task_id) == count:
+            return unchanged
+        event.needs[task_id] = count
+    taken_off, beyond = settle_places(month, [str(task_id)], event.dates())
+    return {"changed": True, "people": count, "taken_off": taken_off, "beyond": beyond}
+
+
+def add_type_needs(month: Month, event_id: str, event_type: EventType) -> Tuple[int, int, int]:
+    """Give an event the numbers its type has for usual tasks, those it does not
+    say yet. A number for a task this month does not have (or no longer uses)
+    is left out. Returns ``(added, left_out, taken_off)``."""
+    event = _event(month, event_id)
+    added: List[str] = []
+    left_out = 0
+    for task_id, count in demand.event_needs(event_type).items():
+        if task_id in event.needs:
+            continue
+        if editing.live_usual_task(month, task_id) is None:
+            left_out += 1
+            continue
+        event.needs[task_id] = count
+        added.append(task_id)
+    taken_off = settle_places(month, added, event.dates())[0] if added else 0
+    return len(added), left_out, taken_off
+
+
+def _need_words(count: int) -> str:
+    """ "4 people", "not needed"."""
+    return "not needed" if count == 0 else demand.people_text(count)
+
+
+def need_origin(event: Event, event_type: Optional[EventType], task_id: str) -> Json:
+    """Where an event's number for a usual task comes from, in words for the screens:
+    ``{"kind": "same" | "differs" | "event" | "type_only", "text": ...}``.
+
+    "same": its type says the same number; "differs": its type says another (new
+    events of the type get that one); "event": only this event says it (no type,
+    or the type says nothing); "type_only": the type has a number the event does not.
+    """
+    mine = demand.event_needs(event).get(task_id)
+    theirs = demand.event_needs(event_type).get(task_id) if event_type is not None else None
+    if theirs is None:
+        return {"kind": "event", "text": f"Only for {event.name}"}
+    quoted = f"“{event_type.name}”"
+    if mine == theirs:
+        return {"kind": "same", "text": f"As every {quoted}"}
+    text = f"Not needed in every new {quoted}" if theirs == 0 else f"Every new {quoted} gets {theirs}"
+    return {"kind": "differs" if mine is not None else "type_only", "text": text}
+
+
+def usually_text(month: Month, task: Task, event: Event) -> str:
+    """What a usual task needs on the days of ``event`` in this month when the event
+    says no number for it ("Back to usual"): its weekday number, raised on event
+    days by its "Event day" number, or another event's number; "2", "2–3" or
+    "none". Closures and numbers typed for one day aside."""
+    silent = copy.copy(event)
+    silent.needs = {}
+    events = [silent if e.id == event.id else e for e in month.events]
+    in_month = set(month.dates())
+    counts = [demand.rule_headcount(task, iso, month.day_type(iso), events) for iso in event.dates() if iso in in_month]
+    return demand.range_text(counts) if any(counts) else "none"
+
+
+def need_text(count: int, usually: str) -> str:
+    """ "4 people (usually 2)", "not needed (usually 2)"."""
+    return f"{_need_words(count)} (usually {usually})"
+
+
 def from_type(task: Task, event_type: Optional[EventType]) -> bool:
     """Whether a task of an event is one of its type's (by name), not only that event's."""
     return event_type is not None and any(_same_name(task.name, model.name) for model in event_type.tasks)
@@ -315,10 +438,13 @@ def type_from_event(month: Month, event_id: str, name: str, type_id: Optional[st
         task = copy.deepcopy(original)
         task.id, task.event_id, task.piece_of = new_id("task"), None, fresh(original.piece_of)
         tasks.append(task)
-    if not tasks:
+    # Its numbers for usual tasks, those of tasks in use this month (ids are the same everywhere).
+    needs = {task_id: count for task_id, count in demand.event_needs(event).items()
+             if editing.live_usual_task(month, task_id) is not None}
+    if not tasks and not needs:
         raise ValueError("This event has no task of its own yet.")
     return EventType(id=type_id or new_id("type"), name=name, big=event.big,
-                     tasks_on_main_rota=event.tasks_on_main_rota, tasks=tasks)
+                     tasks_on_main_rota=event.tasks_on_main_rota, tasks=tasks, needs=needs)
 
 
 def keep_for_type(month: Month, catalog: Catalog, event_type: EventType, task_id: str,
@@ -393,15 +519,20 @@ def save_marker(month: Month, data: Json) -> Marker:
     return marker
 
 
-def drop_unneeded_regulars(month: Month) -> int:
-    """Take off regular-week placements on shifts no longer needed (a closed day…).
+def drop_unneeded_regulars(month: Month, task_ids: Optional[Iterable[str]] = None,
+                           dates: Optional[Iterable[str]] = None) -> int:
+    """Take off regular-week placements on shifts no longer needed (a closed day…),
+    only on ``task_ids`` and ``dates`` when given.
 
     Placements made by hand stay, shown as "not required", so nothing the
     coordinator decided disappears silently.
     """
     needed = demand.required(month)
+    tasks = None if task_ids is None else set(task_ids)
+    days = None if dates is None else set(dates)
     unneeded = [a for a in month.assignments
-                if a.source == "regular" and not a.locked and a.position >= needed.get((a.task_id, a.date), 0)]
+                if a.source == "regular" and not a.locked and a.position >= needed.get((a.task_id, a.date), 0)
+                and (tasks is None or a.task_id in tasks) and (days is None or a.date in days)]
     for assignment in unneeded:
         month.assignments.remove(assignment)
     return len(unneeded)
@@ -464,11 +595,14 @@ def sync_item(month: Month, kind: str, item_id: str, item: Optional[Any], tasks:
     """
     items = getattr(month, kind)
     index = next((i for i, x in enumerate(items) if x.id == item_id), None)
+    old = items[index] if index is not None else None
     if item is None or not overlaps(item, month):
         own = {t.id for t in event_tasks(month, item_id)} if kind == "events" else set()
         drop_tasks(month, own)
         if index is not None:
             del items[index]
+        if kind == "events":
+            _settle_numbers(month, old, None)
         return index is not None or bool(own)
     fresh = copy.deepcopy(item)
     changed = True
@@ -481,9 +615,19 @@ def sync_item(month: Month, kind: str, item_id: str, item: Optional[Any], tasks:
     items.sort(key=lambda x: (x.start, x.end))
     if kind == "events":
         changed |= _sync_tasks(month, item_id, tasks, areas)
+        if old is None or (old.needs, old.dates()) != (fresh.needs, fresh.dates()):
+            _settle_numbers(month, old, fresh)
     if changed and kind == "markers" and fresh.kind == "closed":
         drop_unneeded_regulars(month)
     return changed
+
+
+def _settle_numbers(month: Month, old: Optional[Event], new: Optional[Event]) -> None:
+    """An event's copy changed here (another month changed it): the usual tasks it
+    names, before or after, are settled on its days, before or after (``settle_places``)."""
+    task_ids = [*demand.event_needs(old), *demand.event_needs(new)]
+    if task_ids:
+        settle_places(month, task_ids, [*(old.dates() if old else []), *(new.dates() if new else [])])
 
 
 def _sync_tasks(month: Month, event_id: str, tasks: Sequence[Task], areas: Sequence[Any] = ()) -> bool:

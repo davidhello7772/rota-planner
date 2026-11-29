@@ -202,6 +202,35 @@ class TwoMonthEventsTest(unittest.TestCase):
         self.app.undo("2026-12", {})
         self.assertIn(("2027-01-01", "ana"), self.placed("2027-01", "lunch"))
 
+    def test_a_number_for_the_event_frees_the_other_months_regulars_and_undo_gives_them_back(self):
+        self.app.set_regular({"task_id": "lunch", "weekday": "fri", "person_id": "ana"})
+        self.app.reapply_regulars("2027-01", {})
+        self.app.assign("2027-01", {"task_id": "lunch", "date": "2027-01-02", "position": 0, "person_id": "ben"})
+        result = self.app.save_event_need("2026-12", {"event_id": self.event_id, "task_id": "lunch", "people": 0})
+        self.assertEqual(self.app.history.top("2026-12").label, "Lunch cook: not needed during New Year")
+        self.assertEqual(result["need"]["taken_off"], 0)   # what is said is December's: the other month is settled too
+        january = self.app.month("2027-01")
+        self.assertEqual(january.events[0].needs, {"lunch": 0})
+        self.assertEqual(self.store.load_month("2027-01").events[0].needs, {"lunch": 0})
+        self.assertNotIn(("2027-01-01", "ana"), self.placed("2027-01", "lunch"))   # the regular is taken off
+        self.assertIn(("2027-01-02", "ben"), self.placed("2027-01", "lunch"))      # the choice by hand stays
+        self.assertEqual(len(self.app.history.stacks("2027-01")[0]), 2)          # no step recorded in January
+        self.app.undo("2026-12", {})
+        self.assertEqual(self.app.month("2027-01").events[0].needs, {})
+        self.assertIn(("2027-01-01", "ana"), self.placed("2027-01", "lunch"))
+        self.app.redo("2026-12", {})
+        self.assertNotIn(("2027-01-01", "ana"), self.placed("2027-01", "lunch"))
+        self.app.undo("2026-12", {})
+        self.assertIn(("2027-01-01", "ana"), self.placed("2027-01", "lunch"))
+        # A month made later takes the event with its numbers, and frees its regulars there.
+        self.app.redo("2026-12", {})
+        self.app.save_event("2026-12", {"event": {"id": self.event_id, "name": "New Year", "start": "2026-12-30",
+                                                  "end": "2027-02-01"}})
+        self.app.create_month({"year": 2027, "month": 2, "source": "typical"})
+        february = self.app.month("2027-02")
+        self.assertEqual(february.events[0].needs, {"lunch": 0})
+        self.assertNotIn(("lunch", "2027-02-01"), demand.required(february))
+
     def test_a_closure_saved_from_the_other_month_keeps_its_areas(self):
         result = self.app.save_marker("2026-12", {"marker": {"kind": "closed", "label": "Tent down", "start": "2026-12-30",
                                                              "end": "2027-01-02", "area_ids": ["tent"]}})

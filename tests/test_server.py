@@ -436,6 +436,62 @@ class ServerTest(unittest.TestCase):
         finally:
             self.json("POST", "/api/months/2026-12/events/delete", {"id": event["id"]})
 
+    def test_an_event_says_how_many_a_usual_task_needs(self):
+        setup = self.json("POST", "/api/months/2026-12/events/save", {"event": {
+            "name": "Winter festival", "start": "2026-12-21", "end": "2026-12-22"}})[1]
+        event = next(e for e in setup["events"] if e["name"] == "Winter festival")
+        try:
+            status, setup = self.json("POST", "/api/months/2026-12/events/needs/save",
+                                      {"event_id": event["id"], "task_id": "lunch", "people": 3})
+            self.assertEqual(status, 200)
+            board = next(e for e in setup["events"] if e["id"] == event["id"])
+            self.assertEqual(board["usual"], [{
+                "task_id": "lunch", "name": "Lunch cook", "area_id": "kitchen", "area": "Kitchen", "color": "orange",
+                "people": 3, "text": "3 people (usually 1)", "usually": "1",
+                "origin": {"kind": "event", "text": "Only for Winter festival"}}])
+            kitchen = next(g for g in board["usual_choices"] if g["area_id"] == "kitchen")
+            self.assertNotIn("lunch", [t["task_id"] for t in kitchen["tasks"]])
+            # Monday and Tuesday: the helper (weekends only) usually needs nobody, but 3 on event days.
+            self.assertIn({"task_id": "helper", "name": "Kitchen helper", "usually": "3"}, kitchen["tasks"])
+            self.assertEqual(setup["need"], {"taken_off": 0, "beyond": 0, "text": ""})
+            config = self.json("GET", "/api/config?scope=2026-12")[1]
+            self.assertEqual(next(e for e in config["events"] if e["id"] == event["id"])["usual"], board["usual"])
+            view = self.json("GET", "/api/months/2026-12")[1]
+            cell = view["cells"]["lunch|2026-12-21"]
+            self.assertEqual((cell["required"], cell["usual"], cell["usual_from"], len(cell["slots"])),
+                             (3, 3, "Winter festival", 3))
+            self.assertEqual(cell["need"]["title"], "3 people needed this day (usually 1): Winter festival.")
+            self.assertIsNone(view["cells"]["lunch|2026-12-20"]["usual_from"])
+            lunch = next(t for a in view["areas"] for t in a["tasks"] if t["id"] == "lunch")
+            self.assertEqual(lunch["need"]["title"], "Needs 1 person a day. 3 people during Winter festival.")
+            status, answer = self.json("POST", "/api/months/2026-12/events/needs/save",
+                                       {"event_id": event["id"], "task_id": "lunch", "people": 40})
+            self.assertEqual((status, answer["error"]), (400, "Number of people must be between 0 and 30."))
+        finally:
+            self.json("POST", "/api/months/2026-12/events/delete", {"id": event["id"]})
+
+    def test_an_event_type_says_how_many_a_usual_task_needs(self):
+        made = self.json("POST", "/api/event-types/save", {"type": {"name": "Quiet week"}})[1]
+        type_id = next(t["id"] for t in made["event_types"] if t["name"] == "Quiet week")
+        try:
+            status, setup = self.json("POST", "/api/event-types/needs/save",
+                                      {"type_id": type_id, "task_id": "supper", "people": 0})
+            self.assertEqual(status, 200)
+            quiet = next(t for t in setup["event_types"] if t["id"] == type_id)
+            self.assertEqual(quiet["usual"], [{"task_id": "supper", "name": "Supper cook", "area_id": "kitchen",
+                                               "area": "Kitchen", "color": "orange", "people": 0,
+                                               "text": "not needed (usually 1)", "usually": "1"}])
+            self.assertIsNone(quiet["usual_elsewhere"])
+            self.assertEqual([g["area_id"] for g in quiet["usual_choices"]], ["kitchen", "security"])
+            self.assertEqual(next(t for t in setup["catalog"]["event_types"] if t["id"] == type_id)["needs"], {"supper": 0})
+            status, answer = self.json("POST", "/api/event-types/needs/save",
+                                       {"type_id": type_id, "task_id": "nowhere", "people": 1})
+            self.assertEqual((status, answer["error"]), (400, "Unknown task."))
+            setup = self.json("POST", "/api/event-types/needs/save", {"type_id": type_id, "task_id": "supper", "people": None})[1]
+            self.assertEqual(next(t for t in setup["event_types"] if t["id"] == type_id)["usual"], [])
+        finally:
+            self.json("POST", "/api/event-types/delete", {"id": type_id})
+
     def test_typical_config_sends_no_events(self):
         config = self.json("GET", "/api/config?scope=typical")[1]
         self.assertEqual((config["events"], config["area_event_tasks"]), ([], {}))

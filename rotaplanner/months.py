@@ -197,9 +197,18 @@ def set_headcount(month: Month, task_id: str, iso: str, count: Optional[int]) ->
     return True
 
 
-def _compact(month: Month, task_id: str, iso: str) -> None:
-    """Move people sitting beyond the required positions into free ones below."""
-    required = demand.required(month).get((task_id, iso), 0)
+def compact_days(month: Month, task_id: str, dates: Iterable[str]) -> None:
+    """``_compact`` on several days of a task (the days of an event…), the need
+    worked out once."""
+    required = demand.required(month)
+    for iso in dates:
+        _compact(month, task_id, iso, required)
+
+
+def _compact(month: Month, task_id: str, iso: str, needs: Optional[Dict[demand.SlotDay, int]] = None) -> None:
+    """Move people sitting beyond the required positions into free ones below.
+    ``needs``: ``demand.required(month)``, when already worked out."""
+    required = (demand.required(month) if needs is None else needs).get((task_id, iso), 0)
     in_cell = sorted(
         (a for a in month.assignments if a.task_id == task_id and a.date == iso),
         key=lambda a: a.position,

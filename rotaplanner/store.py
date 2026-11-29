@@ -99,12 +99,22 @@ def _weekly_targets_older_programs_would_drop(document: Dict[str, Any]) -> Dict[
     return document
 
 
+def _event_numbers_older_programs_would_drop(document: Dict[str, Any]) -> Dict[str, Any]:
+    """Format 6 → 7: nothing to transform. An event and an event type can now
+    say how many people a usual task needs during the event (``Event.needs``,
+    ``EventType.needs``): an older program would silently drop these numbers
+    when saving, so with a higher number it refuses the newer files instead,
+    on a second computer not yet updated for example."""
+    return document
+
+
 MIGRATIONS: Dict[int, Migration] = {
     1: _tasks_get_periods,
     2: _events_decide_main_rota,
     3: _fields_older_programs_would_drop,
     4: _weekly_limit_older_programs_would_drop,
     5: _weekly_targets_older_programs_would_drop,
+    6: _event_numbers_older_programs_would_drop,
 }
 """Upgrade steps, keyed by the version they upgrade *from*.
 

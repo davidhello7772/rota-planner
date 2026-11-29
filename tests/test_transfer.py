@@ -8,7 +8,7 @@ from pathlib import Path
 
 from rotaplanner import transfer
 from rotaplanner.app import ApiError, App
-from rotaplanner.model import Month, PersonAvailability
+from rotaplanner.model import Event, EventType, Month, PersonAvailability
 from rotaplanner.store import Store
 from rotaplanner.sync import content_hash
 
@@ -99,6 +99,23 @@ class TransferTest(unittest.TestCase):
         transfer.replace_data(there, data)
         self.assertEqual([p.target_hours_per_week for p in there.load_people()], [3.5, 1.5])
         self.assertEqual(there.load_settings().default_target_hours_per_week, 2.25)
+
+    def test_numbers_of_events_for_usual_tasks_pass_and_bad_ones_are_refused(self):
+        month = self.here.load_month("2026-12")
+        month.events.append(Event("e", "Winter festival", "2026-12-04", "2026-12-06", needs={"lunch": 4, "gone": 0}))
+        self.here.save_month(month)
+        catalog = h.catalog()
+        catalog.event_types.append(EventType("t", "Festival", needs={"supper": 0}))
+        self.here.save_catalog(catalog)
+        documents = transfer.checked(transfer._documents(self.here))   # a task the month lacks is fine: inert
+        self.assertEqual(documents["months/2026-12.json"]["events"][0]["needs"], {"lunch": 4, "gone": 0})
+        for bad in ({"lunch": "4"}, {"lunch": -1}, {"lunch": 2.5}, {"lunch": True}, {"lunch": 31}, ["lunch"], None):
+            for name, change in (("months/2026-12.json", lambda d: d["events"][0].__setitem__("needs", bad)),
+                                 ("catalog.json", lambda d: d["event_types"][0].__setitem__("needs", bad))):
+                documents = json.loads(json.dumps(transfer._documents(self.here)))
+                change(documents[name])
+                with self.assertRaises(transfer.TransferError, msg=f"{name} {bad}"):
+                    transfer.checked(documents)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List
 
-from . import view
+from . import demand, editing, view
 from .availability import scrub_comments
 from .model import SCHEMA_VERSION, Catalog, ConfigTemplate, Month, Person, Settings
 from .store import Store, StoreError, migrate
@@ -156,6 +156,8 @@ def checked(documents: Dict[str, Json]) -> Dict[str, Json]:
     try:
         documents = {name: migrate(document) for name, document in documents.items()}
         catalog = Catalog.from_dict(documents.get("catalog.json", {}))
+        if not all(_numbers_fit(t) for t in catalog.event_types):
+            raise TransferError("The content is not what Rota Planner expects.")
         people = [Person.from_dict(p) for p in documents.get("people.json", {}).get("people", [])]
         settings = Settings.from_dict(documents.get("settings.json", {}))
         [ConfigTemplate.from_dict(t) for t in documents.get("templates.json", {}).get("templates", [])]
@@ -166,6 +168,8 @@ def checked(documents: Dict[str, Json]) -> Dict[str, Json]:
             month = Month.from_dict(document)
             if month.id != match.group(1) or month.id != Month.make_id(int(month.year), int(month.month)):
                 raise TransferError(f"{name} does not hold the month it should.")
+            if not all(_numbers_fit(e) for e in month.events):
+                raise TransferError("The content is not what Rota Planner expects.")
             view.month_view(month, catalog, people, settings)
     except TransferError:
         raise
@@ -174,6 +178,14 @@ def checked(documents: Dict[str, Json]) -> Dict[str, Json]:
     except Exception:  # noqa: BLE001 — whatever is wrong with it, the file is not usable
         raise TransferError("The content is not what Rota Planner expects.") from None
     return documents
+
+
+def _numbers_fit(item: Any) -> bool:
+    """An event's (or event type's) numbers for usual tasks are whole numbers the
+    screens accept: a file edited by hand with anything else is refused."""
+    needs = item.needs
+    return (isinstance(needs, dict) and demand.event_needs(item) == needs
+            and all(count <= editing.MAX_HEADCOUNT for count in needs.values()))
 
 
 def summary(store: Store, data: bytes) -> Json:

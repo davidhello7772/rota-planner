@@ -145,6 +145,11 @@ without changing the document: other computers compare documents by their
 content (`sync.rank`), so a document must not change until someone really
 saves it. Once saved, the file holds the weekly key only.
 
+Format 7 lets an event and an event type say how many people a usual task
+needs during the event (`Event.needs`, `EventType.needs`: task id → people,
+0 for not needed). Its step changes nothing but the number, so that an older
+program refuses the newer files instead of dropping these numbers.
+
 ## Security and privacy
 
 Rota Planner answers this computer only. The server listens on 127.0.0.1,

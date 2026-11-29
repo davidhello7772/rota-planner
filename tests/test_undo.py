@@ -104,6 +104,12 @@ class UndoTest(unittest.TestCase):
         expect("Event added: Big week")
         app.save_event(M, {"event": {"id": event["id"], "name": "Big week!", "start": "2026-12-14", "end": "2026-12-16"}})
         expect("Event changed: Big week!")
+        app.save_event_need(M, {"event_id": event["id"], "task_id": "lunch", "people": 4})
+        expect("Lunch cook: 4 during Big week!")
+        app.save_event_need(M, {"event_id": event["id"], "task_id": "lunch", "people": 0})
+        expect("Lunch cook: not needed during Big week! · 1 placement taken off")   # Ana's Monday
+        app.save_event_need(M, {"event_id": event["id"], "task_id": "lunch", "people": None})
+        expect("Lunch cook: back to usual during Big week!")
         setup = app.save_event_task(M, {"task": {"event_id": event["id"], "name": "Desk", "area_id": "kitchen"}})
         expect("Event task added: Desk (Big week!)")
         desk = next(t for e in setup["events"] for t in e["tasks"] if t["name"] == "Desk")
@@ -375,6 +381,118 @@ class UndoTest(unittest.TestCase):
         result = self.app.add_type_tasks(M, {"event_id": other_id, "type_id": types["Retreat"]})
         self.assertEqual(result["added"], 0)
         self.assertEqual(self.label(), "Fair set as a “Retreat” event")
+
+    # -- usual tasks during an event ------------------------------------------------
+
+    def test_a_number_for_an_event_is_one_step_and_undo_puts_the_regulars_back(self):
+        app = self.app
+        app.set_regular({"task_id": "lunch", "weekday": "fri", "person_id": "ana"})
+        app.reapply_regulars(M, {})
+        event = app.save_event(M, {"event": {"name": "Winter festival", "start": "2026-12-04", "end": "2026-12-06"}})["events"][0]
+        app.assign(M, {**self.slot("lunch", 5), "person_id": "ben"})
+        steps = len(app.history.stacks(M)[0])
+        result = app.save_event_need(M, {"event_id": event["id"], "task_id": "lunch", "people": 0})
+        self.assertEqual(len(app.history.stacks(M)[0]), steps + 1)
+        self.assertEqual(self.label(), "Lunch cook: not needed during Winter festival · 1 placement taken off")
+        self.assertEqual(result["need"], {"taken_off": 1, "beyond": 1, "text": "1 person placed by hand is now beyond "
+                                                                             "the number: they stay, flagged on the rota."})
+        lunches = lambda: sorted((a.date, a.person_id) for a in app.month(M).assignments  # noqa: E731
+                                 if a.task_id == "lunch" and a.date <= "2026-12-06")
+        self.assertEqual(lunches(), [("2026-12-05", "ben")])
+        self.assertEqual(self.store.load_month(M).events[0].needs, {"lunch": 0})
+        view = app.month_view(M)
+        self.assertEqual(view["cells"]["lunch|2026-12-05"]["usual_from"], "Winter festival")
+        self.assertTrue(view["cells"]["lunch|2026-12-05"]["slots"][0]["beyond"])
+        app.undo(M, {})
+        self.assertEqual(lunches(), [("2026-12-04", "ana"), ("2026-12-05", "ben")])
+        self.assertEqual(app.month(M).events[0].needs, {})
+        app.redo(M, {})
+        self.assertEqual(lunches(), [("2026-12-05", "ben")])
+
+    def test_an_event_added_with_a_type_gets_its_numbers_in_the_same_step(self):
+        types = self.retreat_and_festival()
+        self.app.save_type_need({"type_id": types["Retreat"], "task_id": "lunch", "people": 3})
+        self.app.save_type_need({"type_id": types["Retreat"], "task_id": "supper", "people": 0})
+        retreat = next(t for t in self.app.catalog.event_types if t.id == types["Retreat"])
+        retreat.needs["gone"] = 1   # a task this month does not have
+        steps = len(self.app.history.stacks(M)[0])
+        result = self.app.save_event(M, {"event": {"name": "Weekend retreat", "start": "2026-12-11", "end": "2026-12-13",
+                                                   "type_id": types["Retreat"]}})
+        self.assertEqual(len(self.app.history.stacks(M)[0]), steps + 1)
+        self.assertEqual(self.label(), "Event added: Weekend retreat, with 2 tasks of “Retreat” and its numbers for "
+                                       "2 usual tasks · 1 number left out: the task it is for is not in this month")
+        event = result["events"][0]
+        self.assertEqual(self.app.month(M).events[0].needs, {"lunch": 3, "supper": 0})
+        self.assertEqual([(r["task_id"], r["text"], r["origin"]["kind"]) for r in event["usual"]],
+                         [("lunch", "3 people (usually 1)", "same"), ("supper", "not needed (usually 1)", "same")])
+        self.app.undo(M, {})   # one Undo takes back the event, its tasks and its numbers
+        self.assertEqual(self.app.month(M).events, [])
+        # An event without a type given one: its tasks and numbers, in one step.
+        open_day = self.app.save_event(M, {"event": {"name": "Open day", "start": "2026-12-18",
+                                                     "end": "2026-12-18"}})["events"][0]
+        result = self.app.add_type_tasks(M, {"event_id": open_day["id"], "type_id": types["Retreat"]})
+        self.assertEqual((result["added"], result["needs_added"], result["needs_left_out"]), (2, 2, 1))
+        self.assertEqual(self.label(), "2 tasks of “Retreat” added to Open day, with its numbers for 2 usual tasks"
+                                       " · 1 number left out: the task it is for is not in this month")
+        # Only numbers still to give: said so.
+        self.app.save_event_need(M, {"event_id": open_day["id"], "task_id": "lunch", "people": None})
+        self.app.add_type_tasks(M, {"event_id": open_day["id"], "type_id": types["Retreat"]})
+        self.assertEqual(self.label(), "The numbers of “Retreat” for 1 usual task added to Open day"
+                                       " · 1 number left out: the task it is for is not in this month")
+        # Nothing left to give but what cannot be given: refused with the reason, nothing recorded.
+        steps = len(self.app.history.stacks(M)[0])
+        with self.assertRaises(ApiError) as caught:
+            self.app.add_type_tasks(M, {"event_id": open_day["id"], "type_id": types["Retreat"]})
+        self.assertEqual(str(caught.exception), "The numbers of “Retreat” could not be added: "
+                                                "the task it is for is not in this month.")
+        self.assertEqual(len(self.app.history.stacks(M)[0]), steps)
+
+    def test_the_same_number_again_records_nothing(self):
+        event = self.app.save_event(M, {"event": {"name": "Winter festival", "start": "2026-12-04",
+                                                  "end": "2026-12-06"}})["events"][0]
+        self.app.save_event_need(M, {"event_id": event["id"], "task_id": "lunch", "people": 4})
+        saves = []
+        original = self.store.save_month
+        self.store.save_month = lambda month: saves.append(month.id) or original(month)
+        steps = len(self.app.history.stacks(M)[0])
+        result = self.app.save_event_need(M, {"event_id": event["id"], "task_id": "lunch", "people": "4"})
+        self.app.save_event_need(M, {"event_id": event["id"], "task_id": "supper", "people": None})   # already usual
+        self.assertEqual((len(self.app.history.stacks(M)[0]), saves), (steps, []))
+        self.assertEqual(result["need"], {"taken_off": 0, "beyond": 0, "text": ""})
+        with self.assertRaises(ValueError):
+            self.app.save_event_need(M, {"event_id": event["id"], "task_id": "lunch", "people": 99})
+        with self.assertRaises(ApiError):
+            self.app.save_event_need(M, {"event_id": "no-such-event", "task_id": "lunch", "people": 2})
+        self.assertEqual(len(self.app.history.stacks(M)[0]), steps)
+
+    def test_also_for_the_type_keeps_the_number(self):
+        types = self.retreat_and_festival()
+        plain = self.app.save_event(M, {"event": {"name": "Open day", "start": "2026-12-05", "end": "2026-12-05"}})["events"][0]
+        steps = len(self.app.history.stacks(M)[0])
+        with self.assertRaises(ApiError) as caught:   # no type: refused before anything changes
+            self.app.save_event_need(M, {"event_id": plain["id"], "task_id": "lunch", "people": 2, "for_type": True})
+        self.assertEqual(str(caught.exception), "This event has no type to keep the number for.")
+        self.assertEqual(len(self.app.history.stacks(M)[0]), steps)
+        event = self.app.save_event(M, {"event": {"name": "Weekend retreat", "start": "2026-12-11", "end": "2026-12-13",
+                                                  "type_id": types["Retreat"]}})["events"]
+        event_id = next(e["id"] for e in event if e["name"] == "Weekend retreat")
+        body = {"event_id": event_id, "task_id": "lunch", "people": 2, "for_type": True}
+        result = self.app.save_event_need(M, body)
+        self.assertEqual(result["for_type"], {"changed": True, "text": "Every new “Retreat” will get it"})
+        self.assertEqual(self.label(), "Lunch cook: 2 during Weekend retreat")
+        self.assertEqual(next(t for t in self.store.load_catalog().event_types if t.id == types["Retreat"]).needs,
+                         {"lunch": 2})
+        row = next(e for e in result["events"] if e["id"] == event_id)["usual"][0]
+        self.assertEqual(row["origin"], {"kind": "same", "text": "As every “Retreat”"})   # against the type as it is now
+        self.assertEqual(self.app.save_event_need(M, body)["for_type"],
+                         {"changed": False, "text": "The “Retreat” type already says so"})
+        self.app.undo(M, {})   # the event loses it; the type keeps it
+        self.assertEqual(self.app.month(M).events[1].needs, {})
+        retreat = next(t for t in self.app.catalog.event_types if t.id == types["Retreat"])
+        self.assertEqual(retreat.needs, {"lunch": 2})
+        result = self.app.save_event_need(M, {**body, "people": None})
+        self.assertEqual(result["for_type"], {"changed": True, "text": "Every new “Retreat” will be as usual"})
+        self.assertEqual(retreat.needs, {})
 
     # -- undo, redo, going back ---------------------------------------------------
 

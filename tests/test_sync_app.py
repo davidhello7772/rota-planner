@@ -181,7 +181,8 @@ class TwoPrograms(unittest.TestCase):
             self.assertIsNotNone(PEN_FREE.fullmatch(path), path)
         for path in ("/api/people/save", "/api/months/2026-12/assign", "/api/months/2026-12/undo",
                      "/api/months/2026-12/redo", "/api/months/2026-12/history/go",
-                     "/api/data/import/apply", "/api/months/create", "/api/months/2026-12/mail/send"):
+                     "/api/data/import/apply", "/api/months/create", "/api/months/2026-12/mail/send",
+                     "/api/months/2026-12/events/needs/save", "/api/event-types/needs/save"):
             self.assertIsNone(PEN_FREE.fullmatch(path), path)
 
     def test_choosing_between_versions_needs_the_pen(self):

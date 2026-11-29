@@ -3,8 +3,10 @@
 The answer is built in layers, later layers winning:
 
 1. the task's own headcount for that kind of day,
-2. closures (a closed centre or area needs nobody),
-3. numbers the coordinator typed for one particular day.
+2. for a usual task, the number an event covering the day gives it
+   (``Event.needs``: exactly that many, 0 for none),
+3. closures (a closed centre or area needs nobody),
+4. numbers the coordinator typed for one particular day.
 """
 
 from __future__ import annotations
@@ -17,12 +19,43 @@ SlotDay = Tuple[str, str]
 """A task on a day: ``(task_id, iso_date)``."""
 
 
+def event_needs(item: Any) -> Dict[str, int]:
+    """The numbers an event (or an event type) gives usual tasks, those that can
+    be used: a task id and a whole number, 0 or more. Anything else (a file
+    edited by hand…) is left out here, and refused when data is brought in
+    (``transfer.checked``)."""
+    needs = getattr(item, "needs", None)
+    if not isinstance(needs, dict):
+        return {}
+    return {key: value for key, value in needs.items()
+            if isinstance(key, str) and type(value) is int and value >= 0}
+
+
+def event_need(task: Task, iso: str, events: Iterable[Event]) -> Optional[Tuple[Event, int]]:
+    """The event that says how many people this usual task needs on this day, and
+    its number: among the events covering the day that name the task, the one
+    asking the most (the first of them when equal). None for a task of an event,
+    or when no event names it (the task's own number then)."""
+    if task.event_id is not None:
+        return None
+    found: Optional[Tuple[Event, int]] = None
+    for event in events:
+        if not event.covers(iso):
+            continue
+        count = event_needs(event).get(task.id)
+        if count is not None and (found is None or count > found[1]):
+            found = (event, count)
+    return found
+
+
 def rule_headcount(task: Task, iso: str, day_type: str, events: Iterable[Event] = ()) -> int:
     """People the task asks for on this day, before closures and overrides.
 
     A special day (an event…) asks for *at least* its own number: a cafe
     needing 7 people every Sunday still needs 7 on an event Sunday. A task
     of one event is needed only on the days of that event it was set for.
+    A usual task that an event covering the day names (``Event.needs``)
+    needs exactly that event's number. Without ``events``: the task's own rule.
     """
     if task.archived or (task.only_dates and iso not in task.only_dates):
         return 0
@@ -30,6 +63,10 @@ def rule_headcount(task: Task, iso: str, day_type: str, events: Iterable[Event] 
         event = next((e for e in events if e.id == task.event_id), None)
         if event is None or iso not in event.task_dates(task.event_days):
             return 0
+    else:
+        found = event_need(task, iso, events)
+        if found is not None:
+            return found[1]
     counts = task.headcount
     usual = counts.get(weekday_key(iso), counts.get(DEFAULT_HEADCOUNT, 0))
     if day_type != NORMAL_DAY:
@@ -108,7 +145,7 @@ def _weekday_counts(task: Task) -> List[int]:
     return [counts.get(key, counts.get(DEFAULT_HEADCOUNT, 0)) for key in WEEKDAY_KEYS]
 
 
-def _range_text(values: Iterable[int]) -> str:
+def range_text(values: Iterable[int]) -> str:
     """ "2", or "1–2" when the numbers differ."""
     values = sorted(set(values))
     return str(values[0]) if len(values) == 1 else f"{values[0]}–{values[-1]}"
@@ -120,13 +157,32 @@ def most_people(task: Task) -> int:
     return max([1, *(int(count) for count in task.headcount.values())])
 
 
-def usual_need(task: Task) -> Dict[str, str]:
+def usual_need(task: Task, events: Iterable[Event] = ()) -> Dict[str, str]:
     """How many people the task usually needs, shown by its name on the rota.
 
     ``text`` is the number ("1"), or a range ("1–2") when it varies by
     weekday; ``""`` when the task is never needed on an ordinary day and has
-    no number for event days. ``title`` says it in words.
+    no number for event days. ``title`` says it in words, and for a usual
+    task, what each of ``events`` that names it asks ("4 people during
+    Winter festival.", "Not needed during Silent retreat.").
     """
+    need = _usual_need(task)
+    during = []
+    for event in events if task.event_id is None else ():
+        count = event_needs(event).get(task.id)
+        if count is not None:
+            during.append(_during(event, count))
+    if during:
+        need["title"] = " ".join([need["title"], *during]).strip()
+    return need
+
+
+def _during(event: Event, count: int) -> str:
+    name = event.name.rstrip(". ")
+    return f"Not needed during {name}." if count == 0 else f"{people_text(count)} during {name}."
+
+
+def _usual_need(task: Task) -> Dict[str, str]:
     counts = _weekday_counts(task)
     on_events = task.headcount.get(EVENT_DAY, 0)
     if task.event_id is not None:
@@ -134,7 +190,7 @@ def usual_need(task: Task) -> Dict[str, str]:
         values = {max(count, on_events) for count in counts if max(count, on_events) > 0}
         if not values:
             return {"text": "", "title": ""}
-        text = _range_text(values)
+        text = range_text(values)
         noun = "person" if text == "1" else "people"
         return {"text": text, "title": f"Needed only on the days of its event: {text} {noun}."}
 
@@ -162,29 +218,37 @@ def usual_need(task: Task) -> Dict[str, str]:
         sentence = f"Needs {_and(parts)}."
     if on_events > min(counts):
         sentence += f" At least {on_events} on event days."
-    return {"text": _range_text(groups), "title": sentence}
+    return {"text": range_text(groups), "title": sentence}
 
 
 def day_need(month: Month, task: Task, iso: str, required: int) -> Optional[Dict[str, Any]]:
     """The need of one day, when it is not the task's usual number for that weekday.
 
     ``required`` is the day's need (``required(month)``). A number set by hand
-    for the day, or an event day asking for more, gives ``{"count": 3,
+    for the day, an event day asking for more, or an event saying how many this
+    usual task needs during it (more or fewer), gives ``{"count": 3,
     "title": "3 people needed this day (usually 1): Retreat."}``; any other day
     gives ``None`` (a closure shows by itself). For a task of an event, only a
     number set by hand counts: its need already comes from its event.
     """
     by_hand = iso in month.demand_overrides.get(task.id, {})
+    found = None
     if task.event_id is not None:
         if not by_hand:
             return None
         usual = rule_headcount(task, iso, month.day_type(iso), month.events)
     else:
-        usual = rule_headcount(task, iso, NORMAL_DAY, month.events)
-    if required == usual or (not by_hand and required < usual):
+        usual = rule_headcount(task, iso, NORMAL_DAY)   # the task's own number, without any event's
+        if not by_hand:
+            found = event_need(task, iso, month.events)
+            if found is not None and (found[1] != required or closure(month, task, iso) is not None):
+                found = None   # a closure or an archived area decides it, and says so elsewhere
+    if required == usual or (not by_hand and found is None and required < usual):
         return None   # a closure or an archived area lowers it, and says so elsewhere
     if by_hand:
         why = "set by hand"
+    elif found is not None:
+        why = found[0].name.rstrip(". ")   # the event says how many
     else:
         day_type = month.day_type(iso)
         event = next((e for e in month.events if e.covers(iso) and e.day_type == day_type), None)

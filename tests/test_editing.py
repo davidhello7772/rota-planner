@@ -121,6 +121,26 @@ class EventTypesTest(unittest.TestCase):
         self.assertTrue(editing.delete_event_type(self.catalog, festival.id))
         self.assertEqual([t.name for t in self.catalog.event_types], ["Retreat"])
 
+    def test_a_type_keeps_numbers_for_usual_tasks(self):
+        retreat = editing.save_event_type(self.catalog, {"name": "Retreat"})
+        self.assertTrue(editing.set_type_need(self.catalog, retreat.id, "lunch", 3))
+        self.assertFalse(editing.set_type_need(self.catalog, retreat.id, "lunch", "3"))   # already so
+        self.assertTrue(editing.set_type_need(self.catalog, retreat.id, "supper", 0))
+        self.assertEqual(retreat.needs, {"lunch": 3, "supper": 0})
+        next(t for t in self.catalog.tasks if t.id == "breakfast").archived = True
+        for task_id in ("breakfast", "gone"):   # archived, or not in the typical month
+            with self.assertRaises(ValueError):
+                editing.set_type_need(self.catalog, retreat.id, task_id, 2)
+        with self.assertRaises(ValueError):
+            editing.set_type_need(self.catalog, retreat.id, "lunch", 31)
+        with self.assertRaises(ValueError):
+            editing.set_type_need(self.catalog, "no-such-type", "lunch", 2)
+        self.assertTrue(editing.set_type_need(self.catalog, retreat.id, "lunch", None))   # back to usual
+        retreat.needs["gone"] = 2   # a task the typical month no longer has: it can be removed
+        self.assertTrue(editing.set_type_need(self.catalog, retreat.id, "gone", ""))
+        self.assertFalse(editing.set_type_need(self.catalog, retreat.id, "gone", None))
+        self.assertEqual(retreat.needs, {"supper": 0})
+
 
 class PrintTemplatesTest(unittest.TestCase):
     def test_save_duplicate_delete(self):

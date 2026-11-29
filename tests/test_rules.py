@@ -44,6 +44,57 @@ class DemandTest(unittest.TestCase):
         self.assertIn(("night", "2026-12-02"), needs)
         self.assertEqual(needs[("supper", "2026-12-02")], 2)  # typed by hand: wins over closure
 
+    def test_an_event_says_how_many_a_usual_task_needs(self):
+        month = h.month()
+        month.events.append(Event("e", "Winter festival", "2026-12-04", "2026-12-06", needs={"lunch": 4, "helper": 1}))
+        needs = demand.required(month)
+        self.assertEqual([needs[("lunch", f"2026-12-0{d}")] for d in (3, 4, 5, 6, 7)], [1, 4, 4, 4, 1])
+        # Exactly the event's number, even below the weekend's 2 and the "Event day" 3 of the helper.
+        self.assertEqual([needs.get(("helper", f"2026-12-0{d}")) for d in (4, 5, 6, 7)], [1, 1, 1, None])
+        self.assertEqual(demand.event_need(month.tasks[0], "2026-12-04", month.events), (month.events[0], 4))
+        self.assertIsNone(demand.event_need(month.tasks[0], "2026-12-07", month.events))
+        task = month.tasks[0]
+        self.assertEqual(demand.rule_headcount(task, "2026-12-04", "event", month.events), 4)
+        self.assertEqual(demand.rule_headcount(task, "2026-12-04", "event"), 1)   # without events: its own rule
+
+    def test_zero_means_not_needed_and_no_entry_is_as_today(self):
+        month = h.month()
+        month.events.append(Event("e", "Silent retreat", "2026-12-12", "2026-12-13", needs={"lunch": 0}))
+        needs = demand.required(month)
+        self.assertNotIn(("lunch", "2026-12-12"), needs)
+        self.assertEqual(needs[("supper", "2026-12-12")], 1)   # not named: as usual
+        self.assertEqual(needs[("helper", "2026-12-12")], 3)   # not named: raised by its "Event day" number
+
+    def test_two_events_on_a_day_the_larger_number(self):
+        month = h.month()
+        month.events += [Event("a", "Course", "2026-12-10", "2026-12-12", needs={"lunch": 2}),
+                         Event("b", "Open day", "2026-12-12", "2026-12-12", needs={"lunch": 3}),
+                         Event("c", "Quiet day", "2026-12-12", "2026-12-12", needs={"lunch": 0})]
+        needs = demand.required(month)
+        self.assertEqual([needs[("lunch", f"2026-12-{d}")] for d in (10, 11, 12)], [2, 2, 3])
+        self.assertEqual(demand.event_need(month.tasks[0], "2026-12-12", month.events)[0].name, "Open day")
+
+    def test_closure_and_a_number_by_hand_still_win(self):
+        month = h.month()
+        month.events.append(Event("e", "Winter festival", "2026-12-04", "2026-12-06", needs={"lunch": 4}))
+        month.markers.append(Marker("m", "closed", "Closed", "2026-12-05", "2026-12-05"))
+        month.demand_overrides = {"lunch": {"2026-12-06": 2}}
+        needs = demand.required(month)
+        self.assertEqual((needs[("lunch", "2026-12-04")], needs.get(("lunch", "2026-12-05")), needs[("lunch", "2026-12-06")]),
+                         (4, None, 2))
+
+    def test_an_entry_for_a_task_the_month_lacks_changes_nothing(self):
+        month = h.month()
+        month.events.append(Event("e", "Winter festival", "2026-12-04", "2026-12-06"))
+        month.tasks[0].archived = True
+        before = demand.required(month)
+        month.events[0].needs["gone"] = 4
+        month.events[0].needs["lunch"] = 4   # an archived task stays unneeded
+        self.assertEqual(demand.required(month), {k: v for k, v in before.items() if k[0] != "lunch"})
+        month.events[0].needs = {"supper": "4", "night": -1, "breakfast": True}   # edited by hand: left out
+        self.assertEqual(demand.event_needs(month.events[0]), {})
+        self.assertEqual(demand.required(month)[("supper", "2026-12-04")], 1)
+
 
 class RuleTest(unittest.TestCase):
     def setUp(self):

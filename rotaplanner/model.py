@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import date, timedelta
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 PERIODS = ("morning", "afternoon", "evening")
 ANYTIME = "anytime"
@@ -304,6 +304,10 @@ class EventType(Record):
     big: bool = False
     tasks_on_main_rota: bool = True  # what events of this type start with
     tasks: List[Task] = field(default_factory=list)
+    needs: Dict[str, int] = field(default_factory=dict)
+    """Usual task id -> people a day during an event of this type (0: not
+    needed). Every new event of the type gets a copy (see ``Event.needs``);
+    events already planned keep theirs."""
 
 
 @dataclass
@@ -570,6 +574,11 @@ class Event(Record):
     tasks_on_main_rota: bool = True
     """Do this event's own tasks show on the main rota (screen and print)?
     Its own rota (the Event view and its printout) always shows them."""
+    needs: Dict[str, int] = field(default_factory=dict)
+    """Usual task id -> people a day on every day of the event, in place of the
+    task's own number (0: not needed); a task not named here is as usual. Ids
+    are the same in every month, so the copies of an event over two months say
+    the same; an id the month lacks changes nothing there (see ``demand.event_need``)."""
 
     def covers(self, iso: str) -> bool:
         return self.start <= iso <= self.end
