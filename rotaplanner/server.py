@@ -153,6 +153,8 @@ def build_routes(app: App) -> List[Route]:
     table = [
         ("GET", r"/api/setup", lambda q, b: app.setup()),
         ("GET", r"/api/config", lambda q, b: app.config(q.get("scope", ""))),
+        # "Start from" in the form of a new task of an event or a type: only looks (no pen).
+        ("GET", r"/api/tasks/starting-points", lambda q, b: app.starting_points(q)),
         ("GET", r"/api/new-month", lambda q, b: app.new_month_info()),
         ("GET", r"/api/exports", lambda q, b: app.exports_info()),
         ("POST", r"/api/months/create", lambda q, b: app.create_month(b)),

@@ -1,5 +1,5 @@
 // The events of the month at the top: their settings window (Event settings, the
-// same from Set up, the rota and Tasks & Areas), the form of one of their tasks,
+// same from Set up, the rota and Tasks & Areas), the form of one of their tasks (taskform.js),
 // and an event as the board of Tasks & Areas shows it (`eventSubject`, drawn by
 // pages/tasks-event.js).
 //
@@ -107,18 +107,18 @@ export function saveAsType(event, ownType, types) {
 
 /**
  * The events of the month at the top and what their forms need, from Tasks & Areas'
- * configuration of that month (`config`, with its `events`): { events, areas, skills,
+ * configuration of that month (`config`, with its `events`): { events, areas,
  * eventDays, types, legend, titles }.
  */
 export function boardContext(config) {
   const setup = state.session.setup;
-  return { events: config.events, areas: config.areas, skills: setup.catalog.skills, eventDays: config.event_days,
+  return { events: config.events, areas: config.areas, eventDays: config.event_days,
     types: setup.event_types, legend: config.origin_legend, titles: config.scopes };
 }
 
 /** The same from the month's Set up data. */
 function setupContext(monthSetup) {
-  return { events: monthSetup.events, areas: monthSetup.areas, skills: monthSetup.skills, eventDays: monthSetup.event_days,
+  return { events: monthSetup.events, areas: monthSetup.areas, eventDays: monthSetup.event_days,
     types: monthSetup.event_types, legend: state.month?.origin_legend, titles: null };
 }
 
@@ -213,7 +213,9 @@ export function eventSubject(event, context) {
   return {
     kind: 'event', id: event.id, name: event.name, tasks: event.tasks, areas: context.areas,
     typeName: event.type_name, followsYes: event.tasks_on_main_rota, oneDay: event.start === event.end,
-    eventDays: context.eventDays, skills: context.skills, subtitle: event.name, marks: true,
+    eventDays: context.eventDays, subtitle: `For ${event.name}`, marks: true,
+    startFrom: { scope: state.month.id, event: event.id },
+    forType: ownType ? { name: ownType.name } : null,
     emptyText: 'No task of its own yet. An event’s own tasks are what it needs on top of the usual ones, only on its days: registration, hot chocolate, car park… The usual tasks carry on as every day.',
     emptyActions: event.tasks.length ? null : addTypeTasks('empty'),
     onName: () => openEventSettings(event.id),
@@ -237,7 +239,13 @@ export function eventSubject(event, context) {
       originLegend(event.tasks, context.legend, { usual: false }),
     ],
     note: runsIntoText(event, context.titles),
-    saveTask: (fields) => changeMonth('events/tasks/save', { task: { ...fields, event_id: event.id } }, undefined),
+    saveTask: async (fields, { forType = false } = {}) => {
+      // Kept for the type too: the message adds what the type did (the program's words); Undo is the event's only.
+      const answer = await changeMonth('events/tasks/save', { task: { ...fields, event_id: event.id }, for_type: forType },
+        forType ? (step, result) => [step?.label, result.for_type?.text].filter(Boolean).join(' · ') : undefined);
+      if (answer.for_type?.changed) loadSetup().catch(() => {});  // the types (Tasks & Areas, typical side) changed
+      return answer;
+    },
     removeTask: (task) => send('events/tasks/delete', { id: task.id }, undefined),
     moveTask: null,  // an event's tasks keep the order they were added in
   };
@@ -251,6 +259,14 @@ export function eventSubject(event, context) {
 export async function openEventTask(eventId, { taskId = null, areaId = null } = {}) {
   const context = await eventContext(eventId, { fresh: true });
   if (!context) return;
+  if (!state.session.setup) {  // the skills of its form ("Skill needed"), not loaded yet from the rota
+    try {
+      await loadSetup();
+    } catch (error) {
+      failed(error);
+      return;
+    }
+  }
   const { event } = context;
   const task = event && taskId ? event.tasks.find((t) => t.id === taskId || t.times?.some((x) => x.id === taskId)) : null;
   if (!event || (taskId && !task)) {

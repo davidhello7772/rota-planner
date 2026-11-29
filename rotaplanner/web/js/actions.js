@@ -257,8 +257,9 @@ export function changed(history, monthId, message, { more = null } = {}) {
  * closures, the kind of a day…), then refresh together its Set up data, its rota
  * and, when Tasks & Areas holds this month, its areas and tasks (quietly: if that
  * fails, the board asks again). `message` as for `changed`: undefined, the step's
- * own name with Undo; null, nothing said. `more(answer)`: a second action beside
- * Undo ({ label, onAction }), or null. Resolves with the program's answer.
+ * own name with Undo; null, nothing said; a function: `message(step, answer)`.
+ * `more(answer)`: a second action beside Undo ({ label, onAction }), or null.
+ * Resolves with the program's answer.
  */
 export async function changeMonth(path, body, message, { more = null } = {}) {
   needPen();  // another computer edits: say so, send nothing
@@ -274,7 +275,8 @@ export async function changeMonth(path, body, message, { more = null } = {}) {
   if (withConfig) patch.config = config;
   setSession(patch);
   setMonth(view);
-  changed(setup.history, monthId, message, { more: more ? more(setup) : null });
+  const words = typeof message === 'function' ? (step) => message(step, setup) : message;
+  changed(setup.history, monthId, words, { more: more ? more(setup) : null });
   return setup;
 }
 

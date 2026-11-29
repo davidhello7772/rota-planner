@@ -289,6 +289,65 @@ class UndoTest(unittest.TestCase):
         self.assertIn("their area no longer exists", str(caught.exception))
         self.assertEqual(len(self.app.history.stacks(M)[0]), steps)
 
+    def test_also_for_the_type_is_refused_without_a_type_and_undo_leaves_the_type(self):
+        types = self.retreat_and_festival()
+        plain = self.app.save_event(M, {"event": {"name": "Open day", "start": "2026-12-05", "end": "2026-12-05"}})["events"][0]
+        steps = len(self.app.history.stacks(M)[0])
+        with self.assertRaises(ApiError) as caught:  # no type: refused before anything changes
+            self.app.save_event_task(M, {"task": {"event_id": plain["id"], "name": "Lemonade", "area_id": "kitchen"},
+                                         "for_type": True})
+        self.assertEqual(str(caught.exception), "This event has no type to keep the task for.")
+        self.assertEqual(len(self.app.history.stacks(M)[0]), steps)
+        result = self.app.save_event(M, {"event": {"name": "Weekend retreat", "start": "2026-12-11", "end": "2026-12-13",
+                                                   "type_id": types["Retreat"]}})
+        event_id = next(e["id"] for e in result["events"] if e["name"] == "Weekend retreat")
+        result = self.app.save_event_task(M, {"task": {"event_id": event_id, "name": "Hot chocolate", "area_id": "kitchen"},
+                                              "for_type": True})
+        self.assertEqual(result["for_type"], {"replaced": False, "changed": True, "text": "Every new “Retreat” will get it"})
+        self.assertEqual(self.label(), "Event task added: Hot chocolate (Weekend retreat)")  # the usual name
+        retreat = next(t for t in self.app.catalog.event_types if t.id == types["Retreat"])
+        self.assertEqual([t.name for t in retreat.tasks], ["Tea", "Desk", "Hot chocolate"])
+        on_disk = next(t for t in self.store.load_catalog().event_types if t.id == types["Retreat"])
+        self.assertEqual([t.name for t in on_disk.tasks], ["Tea", "Desk", "Hot chocolate"])
+        # The answer says where each task comes from against the type as it is now.
+        event = next(e for e in result["events"] if e["id"] == event_id)
+        self.assertEqual({t["name"]: t["origin"]["kind"] for t in event["tasks"]},
+                         {"Tea": "type", "Desk": "type", "Hot chocolate": "type"})
+        self.app.undo(M, {})  # the event loses it; the type keeps it
+        self.assertEqual(self.event_tasks(event_id), ["Desk", "Tea"])
+        self.assertEqual([t.name for t in retreat.tasks], ["Tea", "Desk", "Hot chocolate"])
+        # Saved again as the type has it: the type is not touched (nor saved).
+        self.app.redo(M, {})
+        task_id = next(t.id for t in self.app.month(M).tasks if t.name == "Hot chocolate")
+        steps = len(self.app.history.stacks(M)[0])
+        result = self.app.save_event_task(M, {"task": {"id": task_id, "event_id": event_id, "name": "Hot chocolate",
+                                                       "area_id": "kitchen"}, "for_type": True})
+        self.assertEqual(result["for_type"]["changed"], False)
+        self.assertEqual(len(self.app.history.stacks(M)[0]), steps)  # nothing changed, nothing recorded
+        # A type deleted since: refused too.
+        self.app.delete_event_type({"id": types["Retreat"]})
+        with self.assertRaises(ApiError):
+            self.app.save_event_task(M, {"task": {"id": task_id, "event_id": event_id, "name": "Hot chocolate",
+                                                  "area_id": "kitchen"}, "for_type": True})
+
+    def test_a_type_that_could_not_be_saved_is_put_back(self):
+        types = self.retreat_and_festival()
+        result = self.app.save_event(M, {"event": {"name": "Weekend retreat", "start": "2026-12-11", "end": "2026-12-13",
+                                                   "type_id": types["Retreat"]}})
+        event_id = result["events"][0]["id"]
+        retreat = next(t for t in self.app.catalog.event_types if t.id == types["Retreat"])
+        before = [t.to_dict() for t in retreat.tasks]
+
+        def full(_catalog):
+            raise OSError(28, "No space left on device")
+
+        self.store.save_catalog = full
+        with self.assertRaises(OSError):
+            self.app.save_event_task(M, {"task": {"event_id": event_id, "name": "Hot chocolate", "area_id": "kitchen"},
+                                         "for_type": True})
+        self.assertEqual([t.to_dict() for t in retreat.tasks], before)
+        self.assertIn("Hot chocolate", self.event_tasks(event_id))  # the event's own step stays (and can be undone)
+
     def test_adding_the_tasks_of_a_type_gives_the_event_that_type(self):
         types = self.retreat_and_festival()
         event = self.app.save_event(M, {"event": {"name": "Open day", "start": "2026-12-11", "end": "2026-12-11"}})["events"][0]

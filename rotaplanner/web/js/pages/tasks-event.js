@@ -7,18 +7,19 @@
 // A subject is a small object, so the same board serves an event type and an event:
 //   { kind: 'type' | 'event', id, name, tasks, areas (of its scope, archived ones flagged),
 //     typeName, followsYes (its tasks are printed on the main rota unless they say otherwise),
-//     oneDay, eventDays, skills, subtitle (of the task form), emptyText, strip (nodes after the name),
+//     oneDay, eventDays, subtitle (of the task form), startFrom (the query of the form's "Start from"),
+//     forType ({ name } of an event's type, to keep a task for it too; else null), emptyText, strip (nodes after the name),
 //     lines (more lines of the strip, each nodes or null), note (words under the strip, or null),
 //     onName (the name is a button doing this, or absent), marks (each card shows where its task
 //     comes from, `task.origin`), emptyActions (nodes beside "+ Add a task" while it has none),
-//     saveTask(fields), removeTask(task) (resolves false when refused),
+//     saveTask(fields, { forType }), removeTask(task) (resolves false when refused),
 //     moveTask(from, to) | null (the task at `from` in `tasks` takes the place of the one at `to`) }
 import { changes } from '../components.js';
 import { h } from '../dom.js';
-import { editEventTask, isCut, timesText } from '../eventtask.js';
 import { icon } from '../icons.js';
 import { originMark } from '../origin.js';
 import { setSession } from '../state.js';
+import { editEventTask, isCut, timesText } from '../taskform.js';
 import { openMenu } from '../ui.js';
 
 // Areas opened with "+ Another area" during this visit, for the subject on the board:
@@ -35,10 +36,12 @@ const peopleText = (n) => `${n} ${n === 1 ? 'person' : 'people'}`;
 /** The form of one task of the subject (`task` null: a new one, in `areaId`). */
 export function openSubjectTask(subject, task, areaId = null) {
   editEventTask({
-    task, subtitle: subject.subtitle,
-    areas: subject.areas.filter((a) => !a.archived), skills: subject.skills,
+    task, subtitle: subject.subtitle, areas: subject.areas,
     eventDays: subject.eventDays, followsYes: subject.followsYes, oneDay: subject.oneDay, areaId,
-    save: (fields) => subject.saveTask(fields),
+    startFrom: subject.startFrom || null,
+    // "Also change it in the Retreat type" when the type has this task (by name, as the program says), else "Also for every new Retreat".
+    forType: subject.forType ? { name: subject.forType.name, has: Boolean(task?.from_type) } : null,
+    save: (fields, options) => subject.saveTask(fields, options),
     remove: task ? () => subject.removeTask(task) : null,
   });
 }

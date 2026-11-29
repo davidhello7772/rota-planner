@@ -139,7 +139,8 @@ rota goes through here: toast with Undo, "assign anyway"; undo, redo and
 going back, `undoTarget`, `changed`, `afterRestore`), `history.js` (Recent
 changes: the list of a month's steps), `api.js`,
 `components.js` (inputs, dialog, drawer), `build/` (the rota grid and its
-side panel), `pages/` (one module per screen), `eventtask.js`,
+side panel), `pages/` (one module per screen), `taskform.js` (the form of
+a task: usual, of an event, of an event type),
 `schedules.js`, `mailer.js` / `syncsetup.js` / `backup.js` / `updates.js` (the
 e-mail, several computers, backup-copy and version lines of Settings, and
 their windows), `sync.js` (other computers: the cloud in the top bar, the

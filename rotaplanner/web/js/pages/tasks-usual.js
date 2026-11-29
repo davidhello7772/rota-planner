@@ -1,125 +1,19 @@
 // Tasks & Areas › Usual tasks: areas in columns, tasks as cards (dragged to reorder
 // or to move to another area), one form per task; "+ Add an area" ends the board.
-import { changes, chipChoice, field, formError, numberInput, openDialog, openDrawer, segmented, select, textInput } from '../components.js';
+import { changes, field, formError, openDialog, segmented, select, textInput } from '../components.js';
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
-import { errorText, failed, headcountSummary, partsText, PERIOD_LABELS, PRIORITY_LABELS, skillName, timeText, WEEKDAYS } from '../setup.js';
-import { api } from '../api.js';
+import { errorText, failed, headcountSummary, partsText, PRIORITY_LABELS, skillName, timeText } from '../setup.js';
 import { readOnly, setSession, state } from '../state.js';
-import { hint } from '../help.js';
 import { openBoard } from '../ui.js';
-import { skillSelect } from '../skills.js';
+import { editUsualTask } from '../taskform.js';
 import { configOf, saveConfig, TYPICAL } from './tasks.js';
 
-// ---- One task -------------------------------------------------------------
+// ---- One task (its form: taskform.js) --------------------------------------
 
-export function editTask(task, areaId) {
-  const t = task || { name: '', area_id: areaId, skill_id: null, start: '', end: '', time_label: '',
-    hours: 0, headcount: { default: 1 }, priority: 'normal' };
-  const name = textInput(t.name, { autofocus: true });
-  const area = select(configOf().areas.filter((a) => !a.archived || a.id === t.area_id).map((a) => ({ value: a.id, label: a.name })), t.area_id);
-  const start = h('input', { class: 'input', type: 'time', value: t.start || '' });
-  const end = h('input', { class: 'input', type: 'time', value: t.end || '' });
-  const hours = numberInput(t.hours || '', { min: 0, max: 24, step: 0.25 });
-  const label = textInput(t.time_label, { placeholder: 'e.g. 10:00–15:00 at weekends, or Done by 9 am' });
-  // Parts of the day: several can be ticked; "Any time" stands alone.
-  let partsTouched = false;
-  const parts = chipChoice(Object.entries(PERIOD_LABELS).map(([value, text]) => ({ value, label: text })), t.periods || ['morning'], {
-    label: 'Parts of the day',
-    onchange: (chosen, clicked) => {
-      partsTouched = true;
-      if (clicked === 'anytime' && chosen.includes('anytime')) parts.setValue(['anytime']);
-      else if (clicked !== 'anytime') parts.setValue(chosen.filter((v) => v !== 'anytime'));
-    },
-  });
-  const skill = skillSelect(t.skill_id);
-  const priority = segmented(Object.entries(PRIORITY_LABELS).map(([value, text]) => ({ value, label: text })), t.priority, { label: 'Priority' });
-
-  // How many people, per kind of day.
-  const counts = {};
-  const countInput = (key, value) => {
-    counts[key] = numberInput(value || '', { min: 0, max: 30, step: 1, placeholder: '0', 'aria-label': key });
-    return counts[key];
-  };
-  const usual = (key) => t.headcount[key] ?? t.headcount.default ?? 0;
-  const everyDay = numberInput('', { min: 0, max: 30, step: 1, placeholder: '–', 'aria-label': 'Same every day' });
-  everyDay.addEventListener('input', () => WEEKDAYS.forEach(([key]) => { counts[key].value = everyDay.value; }));
-  const table = h('table', { class: 'count-table' },
-    h('thead', {}, h('tr', {}, WEEKDAYS.map(([, text]) => h('th', {}, text)), h('th', { class: 'event-col' }, 'Event day', hint('eventDay')), h('th', {}, 'All days'))),
-    h('tbody', {}, h('tr', {},
-      WEEKDAYS.map(([key]) => h('td', {}, countInput(key, usual(key) || ''))),
-      h('td', { class: 'event-col' }, countInput('event', t.headcount.event)),
-      h('td', {}, everyDay))));
-
-  // The program says how long the times make, and which parts of the day they cover.
-  let asked = 0;
-  const syncHours = async () => {
-    const mine = (asked += 1);
-    let answer;
-    try {
-      answer = await api.post('/api/tasks/times', { start: start.value, end: end.value });
-    } catch { return; }  // the hours and parts stay as they are; saving says what is wrong, if anything
-    if (mine !== asked) return;  // the times changed again meanwhile
-    if (answer.hours !== null) hours.value = answer.hours;
-    // A new task: tick the parts of the day its times cover, until ticked by hand.
-    if (!task && !partsTouched && answer.periods) parts.setValue(answer.periods);
-  };
-  start.addEventListener('change', syncHours);
-  end.addEventListener('change', syncHours);
-
-  const payload = (extra = {}) => {
-    const headcount = Object.fromEntries(Object.entries(counts).map(([key, input]) => [key, input.value]).filter(([, v]) => v !== ''));
-    return {
-      task: { id: t.id, name: name.value, area_id: area.value, start: start.value, end: end.value, hours: hours.value,
-        time_label: label.value, periods: parts.getValue(), skill_id: skill.value || null, priority: priority.getValue(),
-        headcount, archived: t.archived || false, ...extra },
-    };
-  };
-  const send = async (extra, message) => {
-    try {
-      await saveConfig('tasks/save', payload(extra), message);
-      drawer.close();
-    } catch (error) {
-      formError(drawer.panel.querySelector('.drawer-body'), errorText(error));
-    }
-  };
-  const duplicate = async () => {
-    try {
-      await saveConfig('tasks/duplicate', { id: t.id }, 'Task duplicated');
-      drawer.close();
-    } catch (error) {
-      formError(drawer.panel.querySelector('.drawer-body'), errorText(error));
-    }
-  };
-
-  const drawer = openDrawer({ changes: true,
-    title: task ? task.name : 'New task',
-    subtitle: `For ${configOf().title}`,
-    body: [
-      field('Name', name),
-      field('Area', area),
-      h('h3', { class: 'form-section' }, 'When'),
-      h('div', { class: 'form-grid three' }, field('Starts', start), field('Ends', end), field('Hours counted', hours, 'From the times; change it if needed')),
-      field('Other times or note', label),
-      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Parts of the day'), parts,
-        h('span', { class: 'field-hint' }, 'Morning until 14:00, afternoon 14:00–17:00, evening after 17:00. Someone must be free for every part ticked. "Any time": only a whole day away blocks someone.')),
-      h('h3', { class: 'form-section' }, 'Who'),
-      field('Skill needed', skill),
-      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Priority'), priority,
-        h('span', { class: 'field-hint' }, 'When people are short, essential tasks are filled first and optional ones left open.')),
-      h('h3', { class: 'form-section' }, 'How many people?'),
-      table,
-      h('p', { class: 'field-hint' }, 'On an event day, the larger of the weekday number and the event number applies. Single days can be changed on the rota itself.'),
-    ],
-    actions: [
-      task ? h('button', { class: 'btn ghost', type: 'button', onclick: duplicate }, 'Duplicate') : null,
-      task ? h('button', { class: 'btn ghost', type: 'button', onclick: () => send({ archived: !t.archived }, t.archived ? 'Task restored' : 'Task archived') },
-        t.archived ? 'Restore' : 'Archive') : null,
-      h('span', { class: 'spacer' }),
-      h('button', { class: 'btn', type: 'button', onclick: () => drawer.close() }, 'Cancel'),
-      h('button', { class: 'btn primary', type: 'button', onclick: () => send({}, 'Task saved') }, task ? 'Save' : 'Add task'),
-    ],
-  });
+function editTask(task, areaId = null) {
+  const config = configOf();
+  editUsualTask({ task, areaId, areas: config.areas, subtitle: `For ${config.title}`, save: saveConfig });
 }
 
 // ---- One area -------------------------------------------------------------

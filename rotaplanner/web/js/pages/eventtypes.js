@@ -86,8 +86,10 @@ export function typeSubject(type, areas) {
   return {
     kind: 'type', id: type.id, name: type.name, tasks: type.tasks, areas,
     typeName: type.name, followsYes: type.tasks_on_main_rota, oneDay: false,
-    eventDays: setup.event_days, skills: setup.catalog.skills,
+    eventDays: setup.event_days,
     subtitle: `For every ${type.name}`,
+    startFrom: { scope: 'typical', type: type.id },
+    forType: null,  // it is the type itself
     emptyText: 'No task yet: what does every event of this type need that the usual tasks do not cover?',
     strip: [
       type.big ? badge('Big event', 'warn') : null,

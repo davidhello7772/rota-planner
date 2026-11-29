@@ -205,6 +205,101 @@ class TypePiecesTest(unittest.TestCase):
         self.assertTrue(editing.delete_type_task(self.catalog, self.type.id, pieces[2].id))
         self.assertEqual([t.id for t in self.type.tasks], [tea.id])
 
+    # -- "Also for every new Course": a task of an event kept for its type ------------
+
+    def course_event(self):
+        """An event of the type, with the type's tasks: Tea, Registration (in three times), Desk."""
+        for name, times in (("Tea", None), ("Registration", THREE), ("Desk", None)):
+            editing.save_type_task(self.catalog, {"type_id": self.type.id, "name": name, "area_id": "kitchen",
+                                                  **({"times": times} if times else {})})
+        event = month_setup.save_event(self.month, {"name": "Course 1", "start": "2026-12-04", "end": "2026-12-06",
+                                                    "type_id": self.type.id})
+        month_setup.add_type_tasks(self.month, event.id, self.type, self.catalog.areas)
+        return event
+
+    def own(self, event, name):
+        return [t for t in month_setup.event_tasks(self.month, event.id) if t.name == name]
+
+    def test_an_event_task_kept_for_its_type_replaces_the_one_of_that_name(self):
+        event = self.course_event()
+        tea = self.own(event, "Tea")[0]
+        month_setup.save_event_task(self.month, self.catalog, {"event_id": event.id, "id": tea.id, "name": "tea",
+                                                               "area_id": "kitchen", "start": "16:00", "end": "17:00",
+                                                               "people": 3})
+        done = month_setup.keep_for_type(self.month, self.catalog, self.type, tea.id, "Tea")
+        self.assertEqual(done, {"replaced": True, "changed": True, "text": "The “Course” type has it this way too"})
+        self.assertEqual([t.name for t in self.type.tasks], ["tea"] + ["Registration"] * 3 + ["Desk"])  # in its place
+        kept = self.type.tasks[0]
+        self.assertEqual((kept.start, kept.end, kept.headcount, kept.event_id), ("16:00", "17:00", {"default": 3}, None))
+        self.assertNotEqual(kept.id, tea.id)
+        # A task the type does not have: it comes last.
+        new = month_setup.save_event_task(self.month, self.catalog, {"event_id": event.id, "name": "Car park",
+                                                                     "area_id": "security"})[0]
+        done = month_setup.keep_for_type(self.month, self.catalog, self.type, new.id)
+        self.assertEqual(done, {"replaced": False, "changed": True, "text": "Every new “Course” will get it"})
+        self.assertEqual(self.type.tasks[-1].name, "Car park")
+        with self.assertRaises(ValueError):  # a usual task is no event's
+            month_setup.keep_for_type(self.month, self.catalog, self.type, "lunch")
+
+    def test_a_renamed_task_replaces_the_old_name(self):
+        event = self.course_event()
+        desk = self.own(event, "Desk")[0]
+        month_setup.save_event_task(self.month, self.catalog, {"event_id": event.id, "id": desk.id, "name": "Welcome desk",
+                                                               "area_id": "kitchen"})
+        done = month_setup.keep_for_type(self.month, self.catalog, self.type, desk.id, "Desk")
+        self.assertTrue(done["replaced"])
+        self.assertEqual([t.name for t in self.type.tasks], ["Tea"] + ["Registration"] * 3 + ["Welcome desk"])
+
+    def test_all_its_times_go_with_new_ids(self):
+        event = self.course_event()
+        tea = self.own(event, "Tea")[0]
+        type_tea = self.type.tasks[0]
+        month_setup.save_event_task(self.month, self.catalog, {"event_id": event.id, "id": tea.id, "name": "Tea",
+                                                               "area_id": "kitchen", "times": THREE[:2]})
+        pieces = self.own(event, "Tea")
+        month_setup.keep_for_type(self.month, self.catalog, self.type, pieces[1].id)  # any of its times names it
+        kept = [t for t in self.type.tasks if t.name == "Tea"]
+        self.assertEqual([(t.start, t.end, t.headcount["default"]) for t in kept],
+                         [(p.start, p.end, p.headcount["default"]) for p in pieces])
+        self.assertEqual([t.name for t in self.type.tasks[:2]], ["Tea", "Tea"])  # together, where Tea was
+        self.assertFalse({t.id for t in kept} & ({p.id for p in pieces} | {type_tea.id}))
+        self.assertEqual(len({t.piece_of for t in kept}), 1)
+        self.assertNotIn(kept[0].piece_of, {pieces[0].piece_of, None})
+        self.assertTrue(all(t.event_id is None for t in kept))
+        # A second event of the type gets the task in two times, as kept.
+        second = month_setup.save_event(self.month, {"name": "Course 2", "start": "2026-12-18", "end": "2026-12-20"})
+        month_setup.add_type_tasks(self.month, second.id, self.type, self.catalog.areas)
+        self.assertEqual(len(self.own(second, "Tea")), 2)
+
+    def test_the_area_comes_along_archived(self):
+        event = self.course_event()
+        editing.save_area(self.month, {"name": "Car park", "color": "teal"})
+        car_park = self.month.areas[-1]
+        task = month_setup.save_event_task(self.month, self.catalog, {"event_id": event.id, "name": "Parking",
+                                                                      "area_id": car_park.id})[0]
+        month_setup.keep_for_type(self.month, self.catalog, self.type, task.id)
+        copied = next(a for a in self.catalog.areas if a.id == car_park.id)
+        self.assertEqual((copied.name, copied.archived), ("Car park", True))
+        self.assertFalse(car_park.archived)  # the month's own is left as it is
+        # A month made from the typical month has it archived, with nothing in it: an event of
+        # the type brings it back for its task, which then needs people.
+        month = month_setup.new_month(self.catalog, self.catalog, 2027, 1, h.people(), Settings())
+        self.assertTrue(next(a for a in month.areas if a.id == car_park.id).archived)
+        course = month_setup.save_event(month, {"name": "Course 3", "start": "2027-01-08", "end": "2027-01-08"})
+        month_setup.add_type_tasks(month, course.id, self.type, self.catalog.areas)
+        self.assertFalse(next(a for a in month.areas if a.id == car_park.id).archived)
+        parking = next(t for t in month_setup.event_tasks(month, course.id) if t.name == "Parking")
+        self.assertEqual(demand.required(month).get((parking.id, "2027-01-08")), 1)
+
+    def test_unchanged_saves_nothing(self):
+        event = self.course_event()
+        before = [t.to_dict() for t in self.type.tasks]
+        for name in ("Tea", "Registration"):
+            done = month_setup.keep_for_type(self.month, self.catalog, self.type, self.own(event, name)[-1].id)
+            self.assertEqual(done, {"replaced": True, "changed": False,
+                                    "text": "The “Course” type already has it this way"})
+        self.assertEqual([t.to_dict() for t in self.type.tasks], before)  # the same ids: nothing to send
+
 
 class AppPiecesTest(unittest.TestCase):
     def setUp(self):

@@ -228,12 +228,24 @@ def add_type_tasks(month: Month, event_id: str, event_type: EventType, areas: Se
             area.archived = False  # the event needs it, even if the typical month no longer uses it
             month.areas.append(area)
             known.add(area.id)
+        else:
+            _bring_back(month, model.area_id)
         task = copy.deepcopy(model)
         task.id, task.event_id, task.piece_of = new_id("task"), event.id, fresh(model.piece_of)
         month.tasks.append(task)
         added += first_of_its_task(model)
     month.tasks[:] = editing.keep_pieces_together(month.tasks)
     return added, left_out
+
+
+def _bring_back(month: Month, area_id: str) -> None:
+    """An area archived in the month that no task uses any more (as a month made from
+    the typical month gets its archived areas) comes back for an event's task that
+    needs it: otherwise that task would need nobody. One that still holds tasks stays
+    archived (bringing it back would bring them back too)."""
+    area = next((a for a in month.areas if a.id == area_id), None)
+    if area is not None and area.archived and not any(t.area_id == area_id and not t.archived for t in month.tasks):
+        area.archived = False
 
 
 def from_type(task: Task, event_type: Optional[EventType]) -> bool:
@@ -307,6 +319,52 @@ def type_from_event(month: Month, event_id: str, name: str, type_id: Optional[st
         raise ValueError("This event has no task of its own yet.")
     return EventType(id=type_id or new_id("type"), name=name, big=event.big,
                      tasks_on_main_rota=event.tasks_on_main_rota, tasks=tasks)
+
+
+def keep_for_type(month: Month, catalog: Catalog, event_type: EventType, task_id: str,
+                  name_before: Optional[str] = None) -> Json:
+    """Give an event type one task of an event, as it is now in ``month`` (all its times):
+    "Also for every new Retreat" in the task's form.
+
+    The type's task of that name (or of ``name_before``, the name before a rename;
+    any case) is replaced in its place by copies of the event's task (new ids, no
+    event, a fresh ``piece_of`` when in several times); otherwise the copies go at
+    the end. A type's tasks use the typical month's areas: an area the typical
+    month does not have is copied there, archived (events of the type bring it back
+    where they need it, see ``add_type_tasks``). Events already planned keep theirs.
+
+    Returns ``{"replaced", "changed", "text"}``: nothing changes (and ``changed`` is
+    False) when the type already has the task exactly so.
+    """
+    group = editing.task_group(month.tasks, task_id)
+    if not group or group[0].event_id is None:
+        raise ValueError("Unknown task.")
+    names = [n for n in (group[0].name, name_before) if n]
+    matching = [t for t in event_type.tasks if any(_same_name(t.name, n) for n in names)]
+    replaced = bool(matching)
+    area_id = group[0].area_id
+    area = None
+    if area_id not in {a.id for a in catalog.areas}:
+        area = next((a for a in month.areas if a.id == area_id), None)
+    quoted = f"“{event_type.name}”"
+    if area is None and [t.name for t in matching] == [t.name for t in group] and _shape(matching) == _shape(group):
+        return {"replaced": True, "changed": False, "text": f"The {quoted} type already has it this way"}
+    if area is not None:
+        area = copy.deepcopy(area)
+        area.archived = True  # the typical month's usual tasks do not use it
+        catalog.areas.append(area)
+    fresh, copies = _fresh_groups(), []
+    for original in group:
+        task = copy.deepcopy(original)
+        task.id, task.event_id, task.piece_of = new_id("task"), None, fresh(original.piece_of)
+        copies.append(task)
+    gone = {id(t) for t in matching}
+    first = next((i for i, t in enumerate(event_type.tasks) if id(t) in gone), None)
+    rest = [t for t in event_type.tasks if id(t) not in gone]
+    at = len(rest) if first is None else sum(1 for t in event_type.tasks[:first] if id(t) not in gone)
+    event_type.tasks[:] = editing.keep_pieces_together(rest[:at] + copies + rest[at:])
+    text = f"The {quoted} type has it this way too" if replaced else f"Every new {quoted} will get it"
+    return {"replaced": replaced, "changed": True, "text": text}
 
 
 def save_marker(month: Month, data: Json) -> Marker:

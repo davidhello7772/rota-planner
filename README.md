@@ -236,8 +236,14 @@ adds the new type's missing ones; *Add the tasks of a type…* brings another
 type's; *Update the … type…* keeps this event's tasks for the next events of
 that type.
 A task can be **cut into several times** (registration 14:00–17:00 for two
-people, then 17:00–19:00 for one): open it and press *+ Add another time*.
-Each time is filled on its own; name, area, skill and days are shared.
+people, then 17:00–19:00 for one): open it and press *+ Add another time*
+under *When*. Each time is filled on its own; name, area, skill and days are
+shared. A new task of an event or of a type can **start from** one that
+exists: *Start from* lists the usual tasks, those of the event types and of
+the other events; choose one, then change what differs. In the form of an
+event's task, tick *Also for every new …* (*Also change it in the … type*
+when the type has it): the type gets the task as saved, for the events of
+that type added later; events already planned keep theirs.
 Every task is always on the rota to fill; *Print its tasks on the main rota
 too*, on the event's board, decides the printed main rota. An event can run from the end of a
 month into the next: it stays one event, planned and printed whole.

@@ -195,6 +195,29 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(editing.skill_refusal(many), "This skill is needed for Task 1, Task 2, Task 3 and more. "
                                                       "Change those tasks first (in every month that has them).")
 
+    def test_starting_points_are_ready_made_form_fields(self):
+        tasks = {t.id: t for t in self.catalog.tasks}
+        areas, skills = {"kitchen", "security"}, {"cook", "guard"}
+        # A usual task: one time, the most people it ever asks for (3 on event days), hours from its times.
+        self.assertEqual(editing.starting_point([tasks["helper"]], areas, skills), {
+            "name": "Kitchen helper", "area_id": "kitchen", "skill_id": None, "hours": None, "event_days": "all",
+            "on_month_rota": None, "times": [{"start": "10:00", "end": "13:00", "people": 3}]})
+        # Hours of its own (a night counted 0 h), an area and a skill the new task cannot have.
+        night = editing.starting_point([tasks["night"]], {"kitchen"}, {"cook"})
+        self.assertEqual((night["hours"], night["area_id"], night["skill_id"]), (0, None, None))
+        self.assertEqual(night["times"], [{"start": "22:00", "end": "08:00", "people": 1}])
+        # A task of an event type in two times: both, each with its people; no hours of its own.
+        event_type = EventType("retreat", "Retreat")
+        self.catalog.event_types = [event_type]
+        pieces = editing.save_type_task(self.catalog, {"type_id": "retreat", "name": "Registration", "area_id": "kitchen",
+                                                       "event_days": "first", "on_month_rota": False, "times": [
+                                                           {"start": "14:00", "end": "17:00", "people": 2},
+                                                           {"start": "17:00", "end": "19:00", "people": 1}]})
+        self.assertEqual(editing.starting_point(pieces, areas, skills), {
+            "name": "Registration", "area_id": "kitchen", "skill_id": None, "hours": None, "event_days": "first",
+            "on_month_rota": False, "times": [{"start": "14:00", "end": "17:00", "people": 2},
+                                              {"start": "17:00", "end": "19:00", "people": 1}]})
+
     def test_task_form(self):
         task = editing.save_task(self.catalog, self.catalog, {
             "name": "Garden", "area_id": "kitchen", "start": "9.30", "end": "11:00", "periods": ["morning"],

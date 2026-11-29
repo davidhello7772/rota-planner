@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, Iterable, List, Optional, Union
 
-from . import emails
+from . import demand, emails
 from .model import (
     ANYTIME,
     DEFAULT_HEADCOUNT,
@@ -555,6 +555,32 @@ def save_event_task(config: TaskConfig, catalog: Catalog, data: Json) -> List[Ta
     at = len(rest) if anchor is None else sum(1 for t in config.tasks[:anchor] if id(t) not in mine)
     config.tasks[:] = rest[:at] + pieces + rest[at:]
     return pieces
+
+
+def starting_point(pieces: List[Task], area_ids: Iterable[str], skill_ids: Iterable[str]) -> Json:
+    """The fields of the form of a new task of an event (or of an event type) made
+    from an existing task (``pieces``: its times, a usual task being one), ready
+    to fill in: ``{name, area_id, skill_id, hours, event_days, on_month_rota,
+    times: [{start, end, people}]}``.
+
+    ``area_id`` / ``skill_id`` are None when the area is not one of ``area_ids``
+    (those the new task may use) or the skill no longer exists. ``hours`` is None
+    when the hours come from the times (several times, or exactly their length).
+    A usual task gives one time, with the most people it ever asks for.
+    """
+    first = pieces[0]
+    hours: Optional[float] = None
+    if len(pieces) == 1 and not (first.start and first.end and duration_hours(first.start, first.end) == first.hours):
+        hours = first.hours
+    return {
+        "name": first.name,
+        "area_id": first.area_id if first.area_id in set(area_ids) else None,
+        "skill_id": first.skill_id if first.skill_id in set(skill_ids) else None,
+        "hours": hours,
+        "event_days": first.event_days if first.event_days in EVENT_TASK_DAYS else "all",
+        "on_month_rota": first.on_month_rota,
+        "times": [{"start": p.start, "end": p.end, "people": demand.most_people(p)} for p in pieces],
+    }
 
 
 # --------------------------------------------------------------------------

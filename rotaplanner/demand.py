@@ -114,6 +114,12 @@ def _range_text(values: Iterable[int]) -> str:
     return str(values[0]) if len(values) == 1 else f"{values[0]}–{values[-1]}"
 
 
+def most_people(task: Task) -> int:
+    """The largest number of people the task ever asks for (any weekday, every
+    day, event days…), at least 1: where a task of an event starting from it begins."""
+    return max([1, *(int(count) for count in task.headcount.values())])
+
+
 def usual_need(task: Task) -> Dict[str, str]:
     """How many people the task usually needs, shown by its name on the rota.
 

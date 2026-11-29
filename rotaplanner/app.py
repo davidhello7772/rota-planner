@@ -492,6 +492,8 @@ class App:
         area = next((a for a in config.areas if a.id == task.area_id), None)
         skill = next((s.name for s in self.catalog.skills if s.id == task.skill_id), "Anyone")
         return {**task.to_dict(), "area": area.name if area else "?", "color": area.color if area else "slate",
+                # Its form keeps an archived area in the list ("Kitchen (archived)"), so saving never moves it.
+                "area_archived": bool(area and area.archived),
                 "skill": skill, "time": task.time_text(), "people": task.headcount.get("default", 1),
                 "days_text": EVENT_TASK_DAYS.get(task.event_days, "")}
 
@@ -565,14 +567,38 @@ class App:
     # -- tasks of one event, and event types that keep the usual ones ----------
 
     def save_event_task(self, month_id: str, body: Json) -> Json:
+        """Add or change a task of an event. With ``for_type``, its event type gets it
+        too, as saved ("Also for every new Retreat"): after the month's step, which
+        Undo takes back; the type keeps it (``"for_type"`` in the answer says what it did)."""
         task = body.get("task") or {}
         saved = []
-        verb = "changed" if any(t.id == task.get("id") for t in self.month(month_id).tasks) else "added"
+        before = next((t for t in self.month(month_id).tasks if t.id == task.get("id")), None)
+        verb = "changed" if before else "added"
         event = self._item(month_id, "events", task.get("event_id"))
+        event_type = None
+        if body.get("for_type") and event is not None:
+            event_type = next((t for t in self.catalog.event_types if t.id == event.type_id), None)
+            if event_type is None:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "This event has no type to keep the task for.")
         since = self.history.top(month_id)
         self._setup_change(month_id, lambda m: saved.extend(month_setup.save_event_task(m, self.catalog, task)),
                            label=lambda: f"Event task {verb}: {saved[0].name} ({event.name})")
-        return self._after_linked_change(month_id, "events", str(task.get("event_id")), since)
+        result = self._after_linked_change(month_id, "events", str(task.get("event_id")), since)
+        if event_type is None:
+            return result
+        kept_tasks, kept_areas = copy.deepcopy(event_type.tasks), list(self.catalog.areas)
+        done = month_setup.keep_for_type(self.month(month_id), self.catalog, event_type, saved[0].id,
+                                         before.name if before else None)
+        if done["changed"]:
+            try:
+                self.store.save_catalog(self.catalog)
+            except Exception:
+                event_type.tasks, self.catalog.areas = kept_tasks, kept_areas
+                raise
+            # Where each task comes from (its type's, changed…) is said against the type as it is now.
+            result = {**self.month_setup(month_id), "missing_months": result["missing_months"]}
+        result["for_type"] = done
+        return result
 
     def delete_event_task(self, month_id: str, body: Json) -> Json:
         task = next((t for t in self.month(month_id).tasks if t.id == body.get("id")), None)
@@ -1190,6 +1216,40 @@ class App:
         start, end = str(body.get("start") or ""), str(body.get("end") or "")
         hours = editing.duration_hours(start, end)
         return {"hours": hours, "periods": editing.periods_for_times(start, end) if hours is not None else None}
+
+    def starting_points(self, query: Dict[str, str]) -> Json:
+        """"Start from" in the form of a new task of an event or of an event type: the
+        tasks it can start from, as ready-made form fields (``editing.starting_point``).
+
+        ``scope``: the month of the event (its areas, its usual tasks and its other
+        events), or the typical month for an event type (its usual tasks; no event).
+        ``event`` / ``type``: the one being edited, left out of the list. Nothing is saved.
+        """
+        scope = str(query.get("scope") or TYPICAL)
+        target = self._target(scope)
+        areas = [a for a in target.areas if not a.archived]
+        area_ids, skill_ids = {a.id for a in areas}, {s.id for s in self.catalog.skills}
+
+        def times_label(pieces: List[Task]) -> str:
+            if len(pieces) == 1:
+                return pieces[0].name
+            return f"{pieces[0].name}: {' · '.join(p.time_text() or 'any time' for p in pieces)}"
+
+        def entries(tasks: List[Task]) -> List[Json]:
+            return [{"label": times_label(pieces), "fields": editing.starting_point(pieces, area_ids, skill_ids)}
+                    for pieces in editing.task_groups(tasks)]
+
+        usual = [{"label": f"{area.name} › {task.name}",
+                  "fields": editing.starting_point([task], area_ids, skill_ids)}
+                 for area in areas for task in target.tasks
+                 if task.area_id == area.id and not task.event_id and not task.archived]
+        groups = [{"kind": "usual", "label": "Usual tasks", "tasks": usual}]
+        groups += [{"kind": "type", "label": f"{t.name} (event type)", "tasks": entries(t.tasks)}
+                   for t in self.catalog.event_types if t.id != query.get("type")]
+        if scope != TYPICAL:
+            groups += [{"kind": "event", "label": e.name, "tasks": entries(month_setup.event_tasks(target, e.id))}
+                       for e in target.events if e.id != query.get("event")]
+        return {"scope": scope, "groups": [g for g in groups if g["tasks"]]}
 
     def duplicate_task(self, body: Json) -> Json:
         made = []

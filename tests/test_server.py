@@ -367,6 +367,45 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([t["from_type"] for t in event["tasks"]], [False, False])
         self.json("POST", "/api/months/2026-12/events/delete", {"id": event["id"]})
 
+    def test_start_from_lists_usual_type_and_other_event_tasks(self):
+        made = self.json("POST", "/api/event-types/save", {"type": {"name": "Picnic"}})[1]
+        type_id = next(t["id"] for t in made["event_types"] if t["name"] == "Picnic")
+        self.json("POST", "/api/event-types/tasks/save", {"task": {"type_id": type_id, "name": "Rugs", "area_id": "security",
+            "times": [{"start": "10:00", "end": "12:00", "people": 2}, {"start": "12:00", "end": "13:00", "people": 1}]}})
+        events = {}
+        for name, day in (("Fete", "2026-12-26"), ("Market", "2026-12-27")):
+            setup = self.json("POST", "/api/months/2026-12/events/save", {"event": {"name": name, "start": day, "end": day}})[1]
+            events[name] = next(e["id"] for e in setup["events"] if e["name"] == name)
+        self.json("POST", "/api/months/2026-12/events/tasks/save", {"task": {
+            "event_id": events["Fete"], "name": "Bunting", "area_id": "kitchen", "people": 2}})
+        security = next(a for a in self.json("GET", "/api/config?scope=2026-12")[1]["areas"] if a["id"] == "security")
+        self.json("POST", "/api/areas/save", {"scope": "2026-12", "area": {**security, "archived": True}})
+        try:
+            status, answer = self.json("GET", f"/api/tasks/starting-points?scope=2026-12&event={events['Market']}")
+            self.assertEqual(status, 200)
+            groups = {g["label"]: g for g in answer["groups"]}
+            self.assertEqual(answer["groups"][0]["label"], "Usual tasks")
+            usual = [t["label"] for t in groups["Usual tasks"]["tasks"]]
+            self.assertIn("Kitchen › Lunch cook", usual)
+            self.assertNotIn("Security › Night guard", usual)  # its area is archived in this month
+            rugs = groups["Picnic (event type)"]["tasks"][0]
+            self.assertEqual(rugs["label"], "Rugs: 10:00–12:00 · 12:00–13:00")
+            self.assertIsNone(rugs["fields"]["area_id"])  # not an area this month uses
+            self.assertEqual([t["people"] for t in rugs["fields"]["times"]], [2, 1])
+            self.assertEqual(groups["Fete"]["kind"], "event")
+            self.assertEqual([t["fields"]["times"][0]["people"] for t in groups["Fete"]["tasks"]], [2])
+            self.assertNotIn("Market", groups)  # the event being edited
+            # For an event type: the typical month's usual tasks and the other types, no event.
+            answer = self.json("GET", f"/api/tasks/starting-points?scope=typical&type={type_id}")[1]
+            self.assertEqual({g["kind"] for g in answer["groups"]} - {"type"}, {"usual"})
+            self.assertNotIn("Picnic (event type)", [g["label"] for g in answer["groups"]])
+            self.assertIn("Security › Night guard", [t["label"] for t in answer["groups"][0]["tasks"]])
+        finally:
+            self.json("POST", "/api/areas/save", {"scope": "2026-12", "area": security})
+            for event_id in events.values():
+                self.json("POST", "/api/months/2026-12/events/delete", {"id": event_id})
+            self.json("POST", "/api/event-types/delete", {"id": type_id})
+
     def test_config_of_a_month_sends_its_events_as_set_up_does(self):
         setup = self.json("POST", "/api/months/2026-12/events/save", {"event": {
             "name": "Open day", "start": "2026-12-19", "end": "2026-12-19"}})[1]

@@ -23,9 +23,20 @@ export function numberInput(value, props = {}) {
   return h('input', { class: 'input num', type: 'number', inputmode: 'decimal', value: value ?? '', ...props });
 }
 
+const option = (o, value) => h('option', { value: o.value, selected: String(o.value) === String(value ?? '') }, o.label);
+
 export function select(options, value, props = {}) {
-  return h('select', { class: 'select', ...props },
-    options.map((o) => h('option', { value: o.value, selected: String(o.value) === String(value ?? '') }, o.label)));
+  return h('select', { class: 'select', ...props }, options.map((o) => option(o, value)));
+}
+
+/**
+ * A select whose choices come in groups. `groups`: each an option ({ value, label })
+ * or a group of them ({ label, options }), shown under its label (an `<optgroup>`).
+ */
+export function groupedSelect(groups, value, props = {}) {
+  return h('select', { class: 'select', ...props }, groups.map((g) => (g.options
+    ? h('optgroup', { label: g.label }, g.options.map((o) => option(o, value)))
+    : option(g, value))));
 }
 
 /** An on/off switch with its label. Returns the label element; `.input` is the checkbox. */
@@ -36,19 +47,21 @@ export function toggle(label, checked, onchange) {
   return el;
 }
 
-/** Mutually exclusive choices. `getValue()` returns the current one. */
+/** Mutually exclusive choices. `getValue()` returns the current one; `setValue(v)` changes it (no `onchange`). */
 export function segmented(options, value, { label, onchange } = {}) {
   let current = value;
+  const show = () => buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === current)));
   const buttons = options.map((o) => h('button', {
     type: 'button', 'aria-pressed': String(o.value === current), dataset: { value: o.value },
     onclick: () => {
       current = o.value;
-      buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.value === current)));
+      show();
       onchange?.(current);
     },
   }, o.label));
   const el = h('div', { class: 'segmented', role: 'group', 'aria-label': label }, buttons);
   el.getValue = () => current;
+  el.setValue = (v) => { current = v; show(); };
   return el;
 }
 
