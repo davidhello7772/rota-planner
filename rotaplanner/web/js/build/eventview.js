@@ -10,6 +10,7 @@ import { changes } from '../components.js';
 import { printUrl } from '../api.js';
 import { setUi } from '../state.js';
 import { buildGrid } from './grid.js';
+import { originLegend } from '../origin.js';
 import { datesBetween, monthTitle } from './range.js';
 
 const SHORT = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
@@ -87,17 +88,9 @@ function partNotice(part, dates, onCreate) {
 }
 
 /** What the marks after the names of the event's tasks mean (only the marks that are used). */
-function originLegend(month, event) {
+function legendOf(month, event, words) {
   const own = month.areas.flatMap((a) => a.tasks).filter((t) => t.event_id === event.id);
-  const has = (test) => own.some((t) => test(t.origin || {}));
-  const item = (cls, text) => h('span', {}, h('span', { class: cls, 'aria-hidden': 'true' }), text);
-  const items = [
-    has((o) => o.kind === 'type' && !o.changed) ? item('origin-mark from-type', 'from its event type') : null,
-    has((o) => o.kind === 'type' && o.changed) ? item('origin-mark from-type changed', 'from its type, changed for this event') : null,
-    has((o) => o.kind === 'event') ? item('origin-mark from-event', 'only for this event') : null,
-  ].filter(Boolean);
-  if (!items.length) return null;
-  return h('span', { class: 'origin-legend' }, items, h('span', {}, 'no mark: usual task'));
+  return originLegend(own, words);
 }
 
 /** "164 of 197 places filled" with a thin bar. */
@@ -131,15 +124,15 @@ export function buildEventView({ event, parts, currentId, ui, session, onCreate,
       h('span', { class: 'muted' }, `${range} · ${dates.length} day${dates.length > 1 ? 's' : ''}`),
       required ? h('span', { class: 'event-filled' }, h('span', { class: 'muted' }, `${filled} of ${required} places filled`), filledBar(filled, required)) : null,
       event.big ? h('span', { class: 'pill event big' }, 'Big event') : null,
-      originLegend(month, event)),
+      legendOf(month, event, parts.find((p) => p.view)?.view.origin_legend)),
     h('div', { class: 'eventview-actions' },
       h('button', { class: 'btn small', type: 'button', 'aria-pressed': ownOnly ? 'true' : 'false', dataset: { focusId: 'event-own-only' },
         title: 'Show only the tasks this event has of its own', onclick: () => setUi({ eventOwnOnly: !ownOnly }) }, 'Only its own tasks'),
       h('button', { class: 'btn small', type: 'button', dataset: { focusId: 'event-print' },
         title: 'The event’s own rota, ready to print (as in Publish › Event rota)',
         onclick: () => window.open(printUrl(currentId, 'event', { event: event.id }), '_blank') }, 'Print…'),
-      h('button', { class: 'btn small', type: 'button', dataset: { eventTasks: event.id, focusId: 'event-settings' },
-        title: 'Name, dates, type, printed choice and the list of its tasks' }, 'Event settings…')));
+      h('button', { class: 'btn small', type: 'button', dataset: { eventSettings: event.id, focusId: 'event-settings' },
+        title: 'Name, dates and type' }, 'Event settings…')));
 
   const notices = parts.filter((p) => !p.view).map((part) => partNotice(part, dates, onCreate));
   const peopleOf = new Map(parts.filter((p) => p.view).map((p) => [p.id, p.people]));

@@ -11,7 +11,7 @@ import { closePicker, openPicker } from './picker.js';
 import { buildEventView } from './eventview.js';
 import { fittingZoom, monthsSpanned, monthTitle, shownEvent, visibleDays } from './range.js';
 import { buildStrip } from './strip.js';
-import { openEvent, openEventTask } from '../pages/monthsetup.js';
+import { openEventSettings, openEventTask } from '../events.js';
 import { buildToolbar, zoomBy } from './toolbar.js';
 import { attachTooltips, hideTooltip } from './tooltip.js';
 
@@ -82,16 +82,24 @@ export function mountBuild(container) {
     toolbarSlot, paintSlot, stripSlot, h('div', { class: 'build-body' }, scroller, panelSlot)));
 
   scroller.addEventListener('click', (event) => {
-    const eventTasks = event.target.closest('[data-event-tasks]');
-    if (eventTasks) {
-      openEvent(eventTasks.dataset.eventTasks);
+    // The Event view's "Event settings…": its name, dates and type.
+    const settings = event.target.closest('[data-event-settings]');
+    if (settings) {
+      openEventSettings(settings.dataset.eventSettings);
+      return;
+    }
+    // The event's name under a task (Month, Week, Day): that task's form.
+    const tag = event.target.closest('[data-event-task]');
+    if (tag) {
+      openEventTask(tag.dataset.eventOf, { taskId: tag.dataset.eventTask });
       return;
     }
     // The Event view: add a task of the event to an area, or change one by its name.
+    // A task's form opens even while another computer edits (to look); adding first says why it cannot.
     const addTask = event.target.closest('[data-add-task]');
     const editTask = event.target.closest('[data-edit-task]');
     if (addTask || editTask) {
-      if (readOnly()) {  // another computer edits: say so before a form is filled in for nothing
+      if (addTask && readOnly()) {  // another computer edits: say so before a form is filled in for nothing
         mayChange();
         return;
       }

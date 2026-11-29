@@ -242,14 +242,40 @@ function rememberTops() {
  * by default the step's own name; a function is given the new step (or null);
  * null: nothing.
  */
-export function changed(history, monthId, message) {
+export function changed(history, monthId, message, { more = null } = {}) {
   const step = history?.undo;
   const made = Boolean(step) && step.id !== topsBefore.get(monthId);
   if (made) topsBefore.set(monthId, step.id);
   const words = message === undefined ? (made ? step.label : null)
     : typeof message === 'function' ? message(made ? step : null) : message;
   if (!words) return;
-  toast(words, made ? { actionLabel: 'Undo', onAction: () => undo(monthId, step.id) } : {});
+  toast(words, made ? { actionLabel: 'Undo', onAction: () => undo(monthId, step.id), more } : { more });
+}
+
+/**
+ * Send a change to the set-up of the month on screen (its events and their tasks,
+ * closures, the kind of a day…), then refresh together its Set up data, its rota
+ * and, when Tasks & Areas holds this month, its areas and tasks (quietly: if that
+ * fails, the board asks again). `message` as for `changed`: undefined, the step's
+ * own name with Undo; null, nothing said. `more(answer)`: a second action beside
+ * Undo ({ label, onAction }), or null. Resolves with the program's answer.
+ */
+export async function changeMonth(path, body, message, { more = null } = {}) {
+  needPen();  // another computer edits: say so, send nothing
+  const monthId = state.month.id;
+  const setup = await api.post(monthPath(monthId, `/${path}`), body);
+  const withConfig = state.session.config?.scope === monthId;
+  const [view, config] = await Promise.all([
+    api.get(monthPath(monthId)),
+    withConfig ? api.get(`/api/config?scope=${encodeURIComponent(monthId)}`).catch(() => null) : null,
+  ]);
+  // The event may have been copied to the next month: views of other months are loaded again.
+  const patch = { monthSetup: setup, otherMonths: {} };
+  if (withConfig) patch.config = config;
+  setSession(patch);
+  setMonth(view);
+  changed(setup.history, monthId, message, { more: more ? more(setup) : null });
+  return setup;
 }
 
 /**

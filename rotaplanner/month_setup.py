@@ -253,6 +253,16 @@ def _shape(pieces: Sequence[Task]) -> List[Tuple[Any, ...]]:
              t.headcount.get("default", 1)) for t in pieces]
 
 
+# What the marks after the name of an event's task mean (see ``origin``), in the
+# words of the legends: the Event view (Build) and an event's board (Tasks & Areas).
+ORIGIN_LEGEND = {
+    "type": "from its event type",
+    "changed": "from its type, changed for this event",
+    "event": "only for this event",
+    "usual": "no mark: usual task",
+}
+
+
 def origin(month: Month, task: Task, event_types: Sequence[EventType]) -> Json:
     """Where a task of the month comes from, in words for the screens:
     ``{"kind": "usual" | "type" | "event", "changed": bool, "text": ...}``.

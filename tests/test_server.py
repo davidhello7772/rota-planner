@@ -367,6 +367,41 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([t["from_type"] for t in event["tasks"]], [False, False])
         self.json("POST", "/api/months/2026-12/events/delete", {"id": event["id"]})
 
+    def test_config_of_a_month_sends_its_events_as_set_up_does(self):
+        setup = self.json("POST", "/api/months/2026-12/events/save", {"event": {
+            "name": "Open day", "start": "2026-12-19", "end": "2026-12-19"}})[1]
+        event = next(e for e in setup["events"] if e["name"] == "Open day")
+        # A task cut into two times, and another of one time, both in the kitchen.
+        self.json("POST", "/api/months/2026-12/events/tasks/save", {"task": {
+            "event_id": event["id"], "name": "Welcome desk", "area_id": "kitchen",
+            "times": [{"start": "10:00", "end": "12:00", "people": 2}, {"start": "12:00", "end": "14:00", "people": 1}]}})
+        self.json("POST", "/api/months/2026-12/events/tasks/save", {"task": {
+            "event_id": event["id"], "name": "Car park", "area_id": "kitchen", "people": 1}})
+        try:
+            config = self.json("GET", "/api/config?scope=2026-12")[1]
+            setup = self.json("GET", "/api/months/2026-12/setup")[1]
+            self.assertEqual(config["events"], setup["events"])  # one function: they cannot differ
+            self.assertEqual(config["event_days"], setup["event_days"])
+            board = next(e for e in config["events"] if e["id"] == event["id"])
+            self.assertEqual(sorted((t["name"], t["origin"]["kind"]) for t in board["tasks"]),
+                             [("Car park", "event"), ("Welcome desk", "event")])
+            self.assertEqual(board["tasks"][0]["origin"]["text"], "Only for Open day")
+            # The kitchen names the event once, with its two tasks (the one in two times counts once).
+            self.assertIn({"event_id": event["id"], "label": "Open day", "count": 2}, config["area_event_tasks"]["kitchen"])
+            self.assertNotIn("security", config["area_event_tasks"])
+            # The legend's words come from the program, the same for the Event view.
+            self.assertEqual(config["origin_legend"]["event"], "only for this event")
+            self.assertEqual(self.json("GET", "/api/months/2026-12")[1]["origin_legend"], config["origin_legend"])
+            # Its tasks stay out of the usual tasks.
+            self.assertNotIn("Car park", [t["name"] for t in config["tasks"]])
+        finally:
+            self.json("POST", "/api/months/2026-12/events/delete", {"id": event["id"]})
+
+    def test_typical_config_sends_no_events(self):
+        config = self.json("GET", "/api/config?scope=typical")[1]
+        self.assertEqual((config["events"], config["area_event_tasks"]), ([], {}))
+        self.assertIn("all", config["event_days"])
+
     def test_templates_and_using_a_configuration(self):
         status, body = self.json("POST", "/api/templates/save", {"scope": "typical", "name": "Quiet month"})
         template = body["templates"][-1]

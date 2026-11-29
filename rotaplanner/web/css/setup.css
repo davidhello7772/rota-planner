@@ -84,10 +84,21 @@
 .show-choice[aria-pressed="true"] .count { color: inherit; }
 .small-link { font-size: var(--fs-sm); }
 .board-tools { margin-left: auto; display: flex; gap: var(--space-2); flex-wrap: wrap; }
-/* What is on the board, when it is not the usual tasks (an event type). */
-.lens-strip { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2) var(--space-3); background: var(--accent-weak); border: 1px solid var(--accent-line); border-radius: var(--radius-lg); }
-.lens-name { font-size: var(--fs-md); }
+/* What is on the board, when it is not the usual tasks (an event, an event type): one line or more. */
+.lens-strip { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--accent-weak); border: 1px solid var(--accent-line); border-radius: var(--radius-lg); }
+.lens-line { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; min-width: 0; }
+.lens-line + .lens-line { padding-top: var(--space-2); border-top: 1px solid var(--accent-line); }
+.lens-name { font-size: var(--fs-md); font-weight: 650; }
+button.lens-name { overflow-wrap: anywhere; }
 .lens-note { font-size: var(--fs-sm); }
+.lens-type { font-size: var(--fs-sm); }
+/* The buttons at the end of a line of the strip. */
+.lens-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-left: auto; }
+/* "Runs into January 2027…": under the strip. */
+.lens-after { margin: 0; font-size: var(--fs-sm); }
+/* A card of an event's task: its name, then the mark of where it comes from. */
+.task-card-title { min-width: 0; }
+.task-card-title .origin-mark { margin-left: var(--space-1); vertical-align: middle; }
 /* A card that is clicked, not dragged; with arrows, it holds its main button and the two arrows. */
 .task-card.plain { cursor: pointer; }
 .task-card.has-arrows { flex-direction: row; align-items: flex-start; gap: 0; padding: 0; cursor: default; }
@@ -187,6 +198,10 @@ a.tile:hover { border-color: var(--line-strong); }
 .item.item-add { align-items: center; color: var(--accent); font-weight: 600; }
 .item-add svg.icon { flex: none; width: 0.875rem; height: 0.875rem; }
 .item-add:hover { background: var(--accent-weak); }
+/* A line of a list with a second way in at its end (Set up › Events: "3 tasks →"). */
+.item-row { display: flex; align-items: center; gap: var(--space-2); }
+.item-row .item { flex: 1; min-width: 0; }
+.item-go { flex: none; padding: var(--space-2); font-size: var(--fs-sm); font-weight: 500; color: var(--accent); white-space: nowrap; }
 .day-items { margin: 0; padding-left: 1.1rem; font-size: var(--fs-sm); }
 
 /* ---- Availability ------------------------------------------------------- */
@@ -320,36 +335,16 @@ a.tile:hover { border-color: var(--line-strong); }
 .balance-bar .target-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text-2); }
 .balance-text { position: relative; padding-left: var(--space-2); font-size: var(--fs-xs); line-height: 1.25rem; font-weight: 600; }
 
-/* Tasks of an event or of an event type: one line each, edited in place */
-.event-tasks { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
-.event-tasks-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
-.event-tasks-head h3 { margin: 0; font-size: var(--fs-md); }
-.event-task-group { margin: var(--space-2) 0 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
-.event-tasks .card-actions { flex-wrap: wrap; align-items: center; }
-.event-tasks .card-actions .faint { font-size: var(--fs-xs); }
-.main-rota-choice { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-2) var(--space-3); border-radius: var(--radius); background: var(--surface-2); font-size: var(--fs-sm); }
-.block-actions { display: flex; justify-content: flex-end; }
-.event-task-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.event-task-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); padding: 2px var(--space-2) 2px 0; background: var(--surface); box-shadow: inset 3px 0 0 var(--area); }
-/* The controls wrap in a narrow window, rather than running past the edge. */
-.event-task-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-1) var(--space-3); min-width: 0; max-width: 100%; margin-left: auto; padding: 2px 0 4px var(--space-3); }
-.mini-field { display: flex; flex-direction: column; gap: 1px; }
-.mini-label { font-size: 0.6875rem; color: var(--text-3); line-height: 1.2; white-space: nowrap; }
-.event-task-row + .event-task-row { border-top: 1px solid var(--line); }
-.event-task-name { flex: 1 1 11rem; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 0; padding: var(--space-1) var(--space-3); border: 0; background: none; text-align: left; font-size: var(--fs-sm); border-radius: var(--radius-sm); }
-.event-task-name:hover strong { text-decoration: underline; }
-.event-task-name .muted { font-size: var(--fs-xs); }
+/* Event settings: its tasks, and the way to them */
+.event-tasks-line { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; margin-top: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius); background: var(--surface-2); font-size: var(--fs-sm); }
+.event-tasks-line p { margin: 0; flex: 1 1 12rem; min-width: 0; }
 /* The times of an event task: one line each (starts – ends, people, remove). */
 .times-list { display: flex; flex-direction: column; gap: var(--space-1); }
 .time-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) 4.5rem 1.75rem; align-items: center; gap: var(--space-2); }
 .time-head { font-size: var(--fs-xs); color: var(--text-3); line-height: 1.2; }
 .time-dash { color: var(--text-3); }
 .times-warning { color: var(--warn); }
-.count-stepper { display: inline-flex; align-items: center; gap: 0; flex: none; }
 .move-pair { display: inline-flex; flex: none; align-self: center; }
-.stepper-value { min-width: 1.5rem; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
-.select.small { height: 1.75rem; padding-top: 0; padding-bottom: 0; font-size: var(--fs-xs); flex: none; width: auto; max-width: 10.5rem; }
-.select.small.exception { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .badge.info { background: var(--accent-weak, var(--chip)); color: var(--accent); }
 
 /* Tasks & Areas: an event type with no task yet; the quick fills of a new type */
@@ -362,6 +357,9 @@ a.tile:hover { border-color: var(--line-strong); }
   .board-tools { margin-left: 0; width: 100%; }
   .show-choice { max-width: 11rem; }
   .lens-note { flex-basis: 100%; }
+  .lens-actions { margin-left: 0; }
+  .item-row { flex-wrap: wrap; gap: 0; }
+  .item-go { padding-top: 0; padding-left: var(--space-2); }
 }
 
 /* Publish */

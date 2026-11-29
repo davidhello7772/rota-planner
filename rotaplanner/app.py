@@ -451,12 +451,27 @@ class App:
         """An event of a month with its tasks, each saying whether it came from the event's type
         (``type_name`` is None when it has none, or its type no longer exists)."""
         event_type = next((t for t in self.catalog.event_types if t.id == event.type_id), None)
-        return {**event.to_dict(), "type_name": event_type.name if event_type else None,
-                "tasks": [{**entry, "from_type": month_setup.from_type(pieces[0], event_type),
-                           # A task of its type, no longer as the type has it (the type changed since, or this copy did).
-                           "changed": month_setup.origin(month, pieces[0], self.catalog.event_types)["changed"]}
-                          for pieces, entry in self._event_tasks_json(month_setup.event_tasks(month, event.id),
-                                                                      month, month)]}
+        tasks = []
+        for pieces, entry in self._event_tasks_json(month_setup.event_tasks(month, event.id), month, month):
+            # Where it comes from, in words (as the Event view has it): its type's, changed for this event, or this event's only.
+            where = month_setup.origin(month, pieces[0], self.catalog.event_types)
+            tasks.append({**entry, "from_type": month_setup.from_type(pieces[0], event_type),
+                          # A task of its type, no longer as the type has it (the type changed since, or this copy did).
+                          "changed": where["changed"], "origin": where})
+        return {**event.to_dict(), "type_name": event_type.name if event_type else None, "tasks": tasks}
+
+    @staticmethod
+    def _area_event_tasks(month: Month) -> Dict[str, List[Json]]:
+        """For each area: the events of the month with tasks there, and how many
+        (a task cut into several times counts once), in the order of the events."""
+        by_area: Dict[str, List[Json]] = defaultdict(list)
+        for event in month.events:
+            counts: Dict[str, int] = defaultdict(int)
+            for pieces in editing.task_groups(month_setup.event_tasks(month, event.id)):
+                counts[pieces[0].area_id] += 1
+            for area_id, count in counts.items():
+                by_area[area_id].append({"event_id": event.id, "label": event.name, "count": count})
+        return dict(by_area)
 
     def _event_tasks_json(self, tasks: List[Task], config: editing.TaskConfig,
                           month: Optional[Month] = None) -> List[Tuple[List[Task], Json]]:
@@ -1113,12 +1128,17 @@ class App:
         scope = scope or TYPICAL
         target = self._target(scope)
         months = self.store.list_months()
+        month = None if scope == TYPICAL else target
         return {
             "scope": scope,
             "title": "Typical month" if scope == TYPICAL else target.title(),
             "areas": [a.to_dict() for a in target.areas],
             "tasks": [t.to_dict() for t in target.tasks if not t.event_id],
-            "event_tasks": sum(1 for t in target.tasks if t.event_id),
+            # A month's events with their own tasks, as Set up has them (the board shows each one).
+            "events": [self._event_json(e, month) for e in month.events] if month else [],
+            "area_event_tasks": self._area_event_tasks(month) if month else {},
+            "event_days": EVENT_TASK_DAYS,
+            "origin_legend": month_setup.ORIGIN_LEGEND,
             "scopes": [{"id": m, "title": self.month(m).title()} for m in reversed(months)]
                       + [{"id": TYPICAL, "title": "Typical month"}],
             "sources": self._sources(exclude=scope),

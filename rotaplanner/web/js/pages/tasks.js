@@ -1,7 +1,7 @@
 // Tasks & Areas: one board. Two sides (the month at the top of the window, or the
 // typical month with the event types), a "Show" row choosing what the board holds
-// (the usual tasks, or an event type), then the board itself: tasks-usual.js for
-// the usual tasks, tasks-event.js for an event type (and later an event).
+// (the usual tasks, or one event of the month, or one event type), then the board
+// itself: tasks-usual.js for the usual tasks, tasks-event.js for an event or a type.
 import { changes } from '../components.js';
 import { h, replaceKeepingFocus } from '../dom.js';
 import { icon } from '../icons.js';
@@ -10,6 +10,7 @@ import { api, monthPath } from '../api.js';
 import { setMonth, setSession, state } from '../state.js';
 import { changed, needPen } from '../actions.js';
 import { openSkills } from '../skills.js';
+import { boardContext, eventSubject, openEventSettings } from '../events.js';
 import { editType, typeSubject } from './eventtypes.js';
 import { eventBoard, forgetOpenedAreas } from './tasks-event.js';
 import { usualBoard, usualTools } from './tasks-usual.js';
@@ -62,7 +63,9 @@ export async function saveConfig(path, body, message = null) {
   const scope = state.session.config.scope;
   needPen();  // another computer edits: say so, send nothing
   const config = await api.post(`/api/${path}`, { ...body, scope });
-  if (scope === wantedScope()) setSession({ config });
+  // A month's Set up data (its areas and tasks) is loaded again when needed: the two never disagree.
+  if (scope === wantedScope()) setSession(scope === TYPICAL ? { config } : { config, monthSetup: null });
+  else if (scope !== TYPICAL) setSession({ monthSetup: null });
   if (state.month && state.month.id === scope) setMonth(await api.get(monthPath(scope)));
   changed(config.history, scope, typeof message === 'function' ? message(config) : message);
   return config;
@@ -70,7 +73,7 @@ export async function saveConfig(path, body, message = null) {
 
 // ---- The screen -----------------------------------------------------------
 
-/** Show something else on the board (the side, an event type…): never a change to the data. */
+/** Show something else on the board (the side, an event, an event type…): never a change to the data. */
 const choose = (lens) => setSession({ tasksLens: { side: 'month', eventId: null, typeId: null, ...lens } });
 
 /** "Usual tasks · 42", "Retreat · 3": one button of the Show row; a long name is cut, and shown whole on hover. */
@@ -85,6 +88,7 @@ export function mountTasks(container) {
   container.replaceChildren(root);
   stuck = null;
   forgetOpenedAreas();
+  setSession({ config: null });  // asked again at each visit: people placed since change what a task's form says
 
   function render() {
     const setup = state.session.setup;
@@ -94,14 +98,16 @@ export function mountTasks(container) {
     const wanted = side === 'typical' ? TYPICAL : month.id;
     const config = state.session.config?.scope === wanted ? state.session.config : null;
     if (!config && stuck !== wanted) ensureConfig(wanted);  // drawn again once it is there
-    // What the board shows: an event type (typical side), else the usual tasks.
+    // What the board shows: an event (month side) or an event type (typical side), else the usual tasks.
     const type = setup && config && side === 'typical' && lens.typeId ? setup.event_types.find((t) => t.id === lens.typeId) : null;
+    const event = setup && config && side === 'month' && lens.eventId ? (config.events || []).find((e) => e.id === lens.eventId) : null;
 
     const head = h('header', { class: 'page-head' },
       h('div', {}, h('h1', {}, 'Tasks & Areas'),
         h('p', { class: 'muted' }, type
           ? 'What needs doing, when, by whom and how many. Click a card to change it; the arrows set the order new events get.'
-          : 'What needs doing, when, by whom and how many. Drag cards to reorder them or move them to another area; the arrows move an area.')),
+          : event ? 'What this event needs on top of the usual tasks, only on its days. Click a card to change it.'
+            : 'What needs doing, when, by whom and how many. Drag cards to reorder them or move them to another area; the arrows move an area.')),
       h('div', { class: 'page-actions' },
         h('button', { class: 'btn', type: 'button', onclick: openSkills }, icon('check'), 'Skills')));
 
@@ -125,26 +131,36 @@ export function mountTasks(container) {
     const show = h('div', { class: 'show-row' },
       h('div', { class: 'show-choices', role: 'group', 'aria-label': 'Show' },
         h('span', { class: 'field-label' }, 'Show:'),
-        showButton({ kind: 'usual', id: side, name: 'Usual tasks', count: usualCount, pressed: !type,
+        showButton({ kind: 'usual', id: side, name: 'Usual tasks', count: usualCount, pressed: !type && !event,
           onclick: () => choose({ side }) }),
+        side === 'month' ? (config.events || []).map((e) => showButton({ kind: 'event', id: e.id, name: e.name, count: e.tasks.length,
+          pressed: event?.id === e.id, onclick: () => choose({ side, eventId: e.id }) })) : null,
+        side === 'month' ? changes(h('button', { class: 'btn small ghost', type: 'button', dataset: { focusId: 'new-event' },
+          onclick: () => openEventSettings(null, { onAdded: (added) => choose({ side: 'month', eventId: added.id }) }) },
+        icon('plus'), 'Add an event')) : null,
         side === 'typical' ? setup.event_types.map((t) => showButton({ kind: 'type', id: t.id, name: t.name, count: t.tasks.length,
           pressed: type?.id === t.id, onclick: () => choose({ side, typeId: t.id }) })) : null,
         side === 'typical' ? changes(h('button', { class: 'btn small ghost', type: 'button', dataset: { focusId: 'new-type' },
           onclick: () => editType(null, { onAdded: (added) => choose({ side: 'typical', typeId: added.id }) }) },
-        icon('plus'), 'New event type')) : null,
-        // Until the month's events have their own boards, their tasks are changed with each event, in Set up.
-        side === 'month' && config.event_tasks ? h('a', { class: 'muted small-link', href: '#/setup', title: 'Tasks of an event are edited with their event, in Set up' },
-          `+ ${config.event_tasks} task${config.event_tasks > 1 ? 's' : ''} of events`) : null),
-      type ? null : usualTools(config));
+        icon('plus'), 'New event type')) : null),
+      type || event ? null : usualTools(config));
 
-    // On the typical side, a column whose area has tasks of event types names them (each a way to that type).
-    const extras = side === 'typical' ? typeLines(setup.event_types) : null;
+    // A column whose area has tasks of events (month side) or of event types (typical side) names them,
+    // each a way to its board.
+    const extras = side === 'typical' ? typeLines(setup.event_types) : eventLines(config.area_event_tasks || {});
     replaceKeepingFocus(root, head, scope, show,
       type ? eventBoard(typeSubject(type, config.areas))
-        : usualBoard(config, setup, { lensKey: side, extras }));
+        : event ? eventBoard(eventSubject(event, boardContext(config)))
+          : usualBoard(config, setup, { lensKey: side, extras }));
   }
 
   return { render };
+}
+
+/** For each area: the month's events with tasks there, as the program counted them, as lines of the usual board. */
+function eventLines(byArea) {
+  return { title: 'For events:', byArea: new Map(Object.entries(byArea).map(([areaId, items]) => [areaId,
+    items.map((item) => ({ label: item.label, count: item.count, lens: { side: 'month', eventId: item.event_id } }))])) };
 }
 
 /** For each area: the event types with tasks there, as lines of the usual board ({label, count, lens}). */

@@ -195,6 +195,7 @@ def month_view(
         "tips": tips.month_tips(schedule, statuses, labels),
         "history": history or {"undo": None, "redo": None, "auto": None},
         "proposals": [p.to_dict() for p in proposals],
+        "origin_legend": month_setup.ORIGIN_LEGEND,   # the words of the marks after an event's tasks (Event view)
     }
 
 

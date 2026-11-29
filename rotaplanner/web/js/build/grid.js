@@ -2,6 +2,7 @@
 import { clearSlot, setWanted } from '../actions.js';
 import { formatHours, h } from '../dom.js';
 import { icon } from '../icons.js';
+import { originMark } from '../origin.js';
 import { cellChips } from './chips.js';
 import { applyZoom } from './range.js';
 
@@ -122,13 +123,6 @@ function editButton(task, text, label, cls) {
   return h('button', { class: [cls, 'task-edit'], type: 'button', 'aria-label': label,
     dataset: { editTask: task.id, focusId: `edit-task-${task.id}` } }, text);
 }
-/** Where an event's task comes from, after its name: a round mark for its event type's (a ring when
- *  changed for this event), a diamond for this event's only. The words come from the program. */
-const originMark = (task) => {
-  const origin = task.origin || {};
-  const kind = origin.kind === 'type' ? ['origin-mark', 'from-type', origin.changed && 'changed'] : ['origin-mark', 'from-event'];
-  return h('span', { class: kind, role: 'img', 'aria-label': origin.text || '', title: origin.text || '' });
-};
 
 /** A task's label: its name, need, event, Essential, time and hours. A task in several times
  *  starts with its time, kept when times are hidden: it is what tells its rows apart.
@@ -176,11 +170,11 @@ function addRow(areaId, text, color, dayCount) {
     h('td', { colspan: dayCount }));
 }
 
-/** The event a task belongs to: a link to that event and its tasks. `after`: what follows it. */
+/** The event a task belongs to, under its name: a click opens that task's form. `after`: what follows it. */
 export function eventTag(task, after = ' · ') {
-  return h('button', { class: 'event-tag', type: 'button', dataset: { eventTasks: task.event_id },
-    title: task.on_main_rota ? `A task of ${task.event}. Click to change the event’s tasks.`
-      : `A task of ${task.event}: to fill here, but not printed on the main rota (only on the event’s printout). Click to change this.` },
+  return h('button', { class: 'event-tag', type: 'button', dataset: { eventTask: task.id, eventOf: task.event_id },
+    title: task.on_main_rota ? `A task of ${task.event}. Click to change it.`
+      : `A task of ${task.event}: to fill here, but not printed on the main rota (only on the event’s printout). Click to change it.` },
   task.event, task.on_main_rota ? null : h('span', { class: 'event-only-note' }, ' · not on printed rota'), after);
 }
 

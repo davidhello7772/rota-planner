@@ -4,7 +4,11 @@ import { setSession } from './state.js';
 
 let toastBox = null;
 
-export function toast(message, { actionLabel, onAction, tone = '' } = {}) {
+/**
+ * A short message at the bottom of the window, with an action (Undo…) when given,
+ * and `more` ({ label, onAction }): a second action beside it (then it stays longer).
+ */
+export function toast(message, { actionLabel, onAction, more = null, tone = '' } = {}) {
   if (!toastBox) {
     toastBox = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
     document.body.append(toastBox);
@@ -15,9 +19,12 @@ export function toast(message, { actionLabel, onAction, tone = '' } = {}) {
   if (actionLabel) {
     item.append(h('button', { class: 'btn small', onclick: () => { dismiss(); onAction(); } }, actionLabel));
   }
+  if (more) {
+    item.append(h('button', { class: 'btn small', onclick: () => { dismiss(); more.onAction(); } }, more.label));
+  }
   item.append(h('button', { class: 'btn small icon-only', 'aria-label': 'Dismiss', onclick: dismiss }, '×'));
   toastBox.replaceChildren(item);
-  timer = setTimeout(dismiss, tone === 'bad' ? 8000 : 5000);
+  timer = setTimeout(dismiss, tone === 'bad' || more ? 8000 : 5000);
 }
 
 /** Copies a text and says so, or says how to do it by hand. True when it was copied. */

@@ -137,13 +137,16 @@ folder.
 - **Tasks & Areas**: each month has its own tasks. The board follows the month
   at the top of the screen (its button comes first: changes apply to that month
   only); *Typical month & event types* is what new months and new events start
-  with. *Show* chooses what the board holds: the usual tasks, or (in the typical
-  month) one event type. *Use the configuration of…* takes another month's
+  with. *Show* chooses what the board holds: the usual tasks, or one event of
+  the month (in the typical month, one event type); *+ Add an event* ends the
+  list. A column names the events with tasks in its area (*For events:
+  Weekend retreat 1*). *Use the configuration of…* takes another month's
   tasks or a template, *Save as a task template…* keeps the current ones for
   later. Drag cards to reorder them; *+ Add an area* is the last column. An
-  event type is a board like the usual tasks: click a card to change it,
-  *+ Add a task* ends each column, *+ Another area* is for an area with nothing
-  yet, and *+ New event type* (with *Start with: Retreat · Festival*) adds one.
+  event, or an event type, is a board like the usual tasks: click a card to
+  change it, *+ Add a task* ends each column, *+ Another area* is for an area
+  with nothing yet; *+ New event type* (with *Start with: Retreat · Festival*)
+  adds a type.
 - **Regular week**: who does the same task on the same weekday (every week,
   odd or even weeks, or the 1st…last of the month).
 
@@ -151,9 +154,11 @@ folder.
 
 1. **Set up**: *Create January 2027* — one click when nothing changes: the
    tasks of the previous month (or a template) and the regular week are
-   already in place. Then add what is different: events and retreats, closed
-   days (with the tasks still needed, such as security), notes. Click a day on
-   the calendar to treat it as an event day or a usual day.
+   already in place. Then add what is different: events and retreats (*Add an
+   event*, at the end of their list; *N tasks →* on an event's line shows its
+   tasks in Tasks & Areas), closed days (with the tasks still needed, such as
+   security), notes. Click a day on the calendar to treat it as an event day or
+   a usual day, or to add an event that starts that day.
 2. **Availability**: paste the form's replies (or choose its CSV / Excel
    file), check the doubtful names, save. See who has not replied (*Copy names*
    for a reminder), tick the comments once dealt with, click anyone to change
@@ -164,7 +169,9 @@ folder.
    a dot, the event's type (a ring when this event's copy differs from the
    type); a diamond, this event only; no mark, a usual task. Click the name
    of a marked task to change it; *+ Add a task to …* ends each area; *Only
-   its own tasks*, *Print…* and *Event settings…* are at the top.
+   its own tasks*, *Print…* and *Event settings…* (its name, dates and type,
+   and a button to see its tasks in Tasks & Areas) are at the top. In the
+   other views, the event's name under a task opens that task.
    - *Prefill the rota…* (Assistant panel) suggests someone for every open
      shift — or only the days on screen, or one area. Essential tasks come
      first, and every day gets someone before any day gets a second person.
@@ -213,22 +220,26 @@ folder.
 
 An event (retreat, festival…) makes its days "event days", on which usual
 tasks use their *Event day* number of people. It can have **tasks of its
-own**: in *Set up › Events and retreats*, press *Add an event* and choose its
-**type** in the list beside the name; it gets the tasks of that type at once.
-Types are set once in *Tasks & Areas › Typical month & event types*, each
-under *Show*; with none yet, the
-window offers to set them up, or you can add the event, give it its tasks and
-choose *Save as an event type*. The event's tasks are copies: change them for
-this event only on each line, and add a one-off task with *Add a task* (or
-from the rota: *+ Add a task to …* in the Event view). They
-are listed as *From the … type* or *Only for this event*. Giving the event
-another type keeps its tasks and adds the new type's missing ones; *Update
-the … type* keeps this event's tasks for the next events of that type.
+own**: in *Set up › Events and retreats*, press *Add an event* (the last line
+of the list) and give its name, days and **type**; it gets the tasks of that
+type, and the message says how many, with *Its tasks* to see them. They are
+on the board of *Tasks & Areas*, with the event chosen under *Show* (from Set
+up: *N tasks →* on the event's line; from anywhere: *Event settings* › *See
+or change its tasks*). Types are set once in *Tasks & Areas › Typical month &
+event types*, each under *Show*; with none yet, you can add the event, give it
+its tasks and choose *Save as an event type*. The event's tasks are copies:
+click a card to change it for this event only, *+ Add a task* for a one-off
+(or from the rota: *+ Add a task to …* in the Event view). A mark on each says
+where it comes from: a dot, its type; a ring, changed for this event; a
+diamond, this event only. Giving the event another type keeps its tasks and
+adds the new type's missing ones; *Add the tasks of a type…* brings another
+type's; *Update the … type…* keeps this event's tasks for the next events of
+that type.
 A task can be **cut into several times** (registration 14:00–17:00 for two
 people, then 17:00–19:00 for one): open it and press *+ Add another time*.
 Each time is filled on its own; name, area, skill and days are shared.
-Every task is always on the rota to fill; *Print these tasks on the main
-rota too* decides the printed main rota. An event can run from the end of a
+Every task is always on the rota to fill; *Print its tasks on the main rota
+too*, on the event's board, decides the printed main rota. An event can run from the end of a
 month into the next: it stays one event, planned and printed whole.
 
 ## Working on the rota

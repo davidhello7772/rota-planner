@@ -1,13 +1,12 @@
-// A task of an event, or of an event type: the line with its quick controls
-// (people, which days, printed on the main rota) and the drawer with all its
-// details. The line is used by the event dialog (Set up); the drawer also by the
-// board of an event type in Tasks & Areas (pages/tasks-event.js).
+// A task of an event, or of an event type: the drawer with all its details,
+// opened from the board of Tasks & Areas (pages/tasks-event.js) and from the rota
+// (events.js `openEventTask`).
 //
 // Two rotas, two words: the rota to FILL (Build) always has every task; the
 // PRINTED main rota has an event's tasks only if the event says so, and a
 // task can answer differently from the rest of its event. The event's own
 // printout always has them all.
-import { changes, field, formError, numberInput, openDrawer, segmented, select, textInput } from './components.js';
+import { field, formError, numberInput, openDrawer, segmented, select, textInput } from './components.js';
 import { fill, h } from './dom.js';
 import { icon } from './icons.js';
 import { errorText } from './setup.js';
@@ -26,64 +25,11 @@ function printOptions(followsYes) {
 
 const PRINT_HELP = 'Every task is on the rota to fill (Build) and on the event’s own printout. This only decides the printed main rota.';
 
-/** A control with its name written small above it, so a line of controls reads by itself. */
-const captioned = (caption, control) => h('span', { class: 'mini-field' }, h('span', { class: 'mini-label' }, caption), control);
-
 /** Is the task cut into several times (each filled on its own). */
 export const isCut = (task) => (task.times?.length || 1) > 1;
 
 /** "14:00–17:00 (2) · 17:00–19:00 (1)": the times of a task in several, each with its people. */
 export const timesText = (task) => task.times.map((t) => `${t.time || 'any time'} (${t.people})`).join(' · ');
-
-/** What the server needs to save a task, from the task as shown plus what changed.
-    A task in several times sends them all, so that every time is kept. */
-export function taskFields(task, patch = {}) {
-  const t = { ...task, ...patch };
-  const fields = { id: t.id, name: t.name, area_id: t.area_id, start: t.start || '', end: t.end || '', hours: t.hours ?? '',
-    skill_id: t.skill_id || null, people: t.people, event_days: t.event_days, on_month_rota: t.on_month_rota ?? null };
-  if (isCut(task)) fields.times = task.times.map(({ id, start, end, people }) => ({ id, start, end, people }));
-  return fields;
-}
-
-/**
- * One task on one line. `save(fields)` stores it (and redraws); `open()` shows the drawer.
- * `followsYes`: what "as the event" currently means; `oneDay`: the event lasts a single day.
- */
-export function eventTaskRow(task, { eventDays, followsYes, oneDay = false, save, open, remove, move = null }) {
-  const change = (patch) => save(taskFields(task, patch));
-  const cut = isCut(task);
-  // People are per time: a task in several times changes them in its form (click its name).
-  const people = cut ? null : changes(h('span', { class: 'count-stepper', role: 'group', 'aria-label': `People for ${task.name}` },
-    h('button', { class: 'btn ghost icon-only small', type: 'button', 'aria-label': 'One fewer', disabled: task.people <= 1,
-      onclick: () => change({ people: task.people - 1 }) }, icon('minus')),
-    h('span', { class: 'stepper-value', title: 'People needed each day' }, String(task.people)),
-    h('button', { class: 'btn ghost icon-only small', type: 'button', 'aria-label': 'One more', disabled: task.people >= 30,
-      onclick: () => change({ people: task.people + 1 }) }, icon('plus'))));
-  const days = oneDay ? null : select(Object.entries(eventDays).map(([value, label]) => ({ value, label })), task.event_days,
-    { class: 'select small', 'aria-label': `Which days for ${task.name}`, onchange: (e) => change({ event_days: e.target.value }) });
-  if (days) changes(days);
-  const choice = ownChoice(task);
-  const printed = select(printOptions(followsYes), choice, {
-    class: ['select small', choice !== 'follow' && 'exception'].filter(Boolean).join(' '),
-    'aria-label': `${task.name}: printed on the main rota?`, title: PRINT_HELP,
-    onchange: (e) => change({ on_month_rota: OWN_VALUE[e.target.value] }) });
-  changes(printed);
-  return h('li', { class: ['event-task-row', `area-${task.color}`] },
-    h('button', { class: 'event-task-name', type: 'button', title: 'Change its details', onclick: open },
-      h('strong', {}, task.name),
-      h('span', { class: 'muted' }, [task.area, cut ? timesText(task) : task.time || 'any time',
-        task.skill !== 'Anyone' ? task.skill : null, task.changed ? 'changed for this event' : null].filter(Boolean).join(' · '))),
-    // The order of the tasks (where the list can be ordered): `move.up` / `move.down`, absent at the ends.
-    // Next to the name, so the line of controls below stays as wide as it was.
-    move ? changes(h('span', { class: 'move-pair' },
-      h('button', { class: 'btn ghost icon-only small', type: 'button', disabled: !move.up, dataset: { focusId: `task-up-${task.id}` },
-        'aria-label': `Move ${task.name} up`, title: 'Move up', onclick: move.up }, icon('up')),
-      h('button', { class: 'btn ghost icon-only small', type: 'button', disabled: !move.down, dataset: { focusId: `task-down-${task.id}` },
-        'aria-label': `Move ${task.name} down`, title: 'Move down', onclick: move.down }, icon('down')))) : null,
-    h('span', { class: 'event-task-controls' },
-      people ? captioned('People each day', people) : null, days ? captioned('Days', days) : null, captioned('On printed main rota', printed),
-      changes(h('button', { class: 'btn ghost icon-only small', type: 'button', 'aria-label': `Remove ${task.name}`, title: 'Remove', onclick: remove }, icon('close')))));
-}
 
 /** "2 people are placed on 19:00–20:00: …": what saving does to a time taken away that has people on it. */
 function removedText(time) {
