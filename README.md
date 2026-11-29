@@ -134,9 +134,16 @@ folder.
   delete it (a skill a task still needs cannot be deleted), *New skill* ends
   the list. *Skills grid* ticks skills for many people at once (a skill's name
   opens that skill); *Import people* adds a pasted list or a file.
-- **Tasks & Areas**: each month has its own tasks. Pick the month at the top;
-  *Use the configuration of…* takes another month's tasks or a template, *Save
-  as template…* keeps the current ones for later. Drag cards to reorder them.
+- **Tasks & Areas**: each month has its own tasks. The board follows the month
+  at the top of the screen (its button comes first: changes apply to that month
+  only); *Typical month & event types* is what new months and new events start
+  with. *Show* chooses what the board holds: the usual tasks, or (in the typical
+  month) one event type. *Use the configuration of…* takes another month's
+  tasks or a template, *Save as a task template…* keeps the current ones for
+  later. Drag cards to reorder them; *+ Add an area* is the last column. An
+  event type is a board like the usual tasks: click a card to change it,
+  *+ Add a task* ends each column, *+ Another area* is for an area with nothing
+  yet, and *+ New event type* (with *Start with: Retreat · Festival*) adds one.
 - **Regular week**: who does the same task on the same weekday (every week,
   odd or even weeks, or the 1st…last of the month).
 
@@ -208,7 +215,8 @@ An event (retreat, festival…) makes its days "event days", on which usual
 tasks use their *Event day* number of people. It can have **tasks of its
 own**: in *Set up › Events and retreats*, press *Add an event* and choose its
 **type** in the list beside the name; it gets the tasks of that type at once.
-Types are set once in *Tasks & Areas › Event types*; with none yet, the
+Types are set once in *Tasks & Areas › Typical month & event types*, each
+under *Show*; with none yet, the
 window offers to set them up, or you can add the event, give it its tasks and
 choose *Save as an event type*. The event's tasks are copies: change them for
 this event only on each line, and add a one-off task with *Add a task* (or

@@ -49,7 +49,9 @@ export const state = {
     setup: null,      // people, tasks, regular week… for the set-up screens
     directory: { query: '', filter: 'active', view: 'list' },  // People screen
     showArchived: false,  // Tasks & Areas screen
-    tasksTab: 'tasks',    // Tasks & Areas: 'tasks' (usual tasks) | 'types' (event types)
+    // Tasks & Areas: the side ('month': the month at the top; 'typical': the typical month and
+    // the event types) and what the board shows (an event type, else the usual tasks). See openBoard (ui.js).
+    tasksLens: { side: 'month', eventId: null, typeId: null },
     settingsFocus: null,  // Settings: the part to bring into view ('message', 'mail', 'sync', 'backup')
     config: null,     // areas and tasks of the month (or typical month) being configured
     monthSetup: null, // Set up screen: days, events, closures, hours to cover

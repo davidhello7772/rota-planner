@@ -1,6 +1,7 @@
 // A task of an event, or of an event type: the line with its quick controls
 // (people, which days, printed on the main rota) and the drawer with all its
-// details. Used by the event dialog (Set up) and by Tasks & Areas › Event types.
+// details. The line is used by the event dialog (Set up); the drawer also by the
+// board of an event type in Tasks & Areas (pages/tasks-event.js).
 //
 // Two rotas, two words: the rota to FILL (Build) always has every task; the
 // PRINTED main rota has an event's tasks only if the event says so, and a
@@ -29,10 +30,10 @@ const PRINT_HELP = 'Every task is on the rota to fill (Build) and on the event�
 const captioned = (caption, control) => h('span', { class: 'mini-field' }, h('span', { class: 'mini-label' }, caption), control);
 
 /** Is the task cut into several times (each filled on its own). */
-const isCut = (task) => (task.times?.length || 1) > 1;
+export const isCut = (task) => (task.times?.length || 1) > 1;
 
 /** "14:00–17:00 (2) · 17:00–19:00 (1)": the times of a task in several, each with its people. */
-const timesText = (task) => task.times.map((t) => `${t.time || 'any time'} (${t.people})`).join(' · ');
+export const timesText = (task) => task.times.map((t) => `${t.time || 'any time'} (${t.people})`).join(' · ');
 
 /** What the server needs to save a task, from the task as shown plus what changed.
     A task in several times sends them all, so that every time is kept. */

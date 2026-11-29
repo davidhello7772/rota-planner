@@ -10,7 +10,7 @@ import { hint } from '../help.js';
 import { icon } from '../icons.js';
 import { errorText, failed } from '../setup.js';
 import { setMonth, setSession, setUi, state } from '../state.js';
-import { openMenu, toast } from '../ui.js';
+import { openBoard, openMenu, toast } from '../ui.js';
 
 const KINDS = [
   { value: 'closed', label: 'Closed' },
@@ -252,8 +252,7 @@ export function editEvent(event, { justAdded = false } = {}) {
     h('p', { class: 'field-hint' }, 'No event type yet. A type (Retreat, Festival…) keeps the tasks such events need, so each new one gets them at once.'),
     h('div', {}, h('button', { class: 'btn small', type: 'button', onclick: () => {
       dialog.close();
-      setSession({ tasksTab: 'types' });
-      window.location.hash = '#/tasks';
+      openBoard({ side: 'typical' });
     } }, 'Set up event types')),
     h('p', { class: 'field-hint' }, event ? 'Or give this event its tasks below, then choose ' : 'Or add this event, give it its tasks, then choose ',
       h('strong', {}, 'Save as an event type'), '.'));
@@ -398,7 +397,7 @@ function saveAsType(event, ownType, onDone) {
     title: ownType ? `Update the ${ownType.name} type` : 'Save as an event type',
     subtitle: `${event.tasks.map((t) => t.name).join(', ')}.`,
     body: [field('Event type', name, 'The name of an existing type updates it.'), names,
-      h('p', { class: 'muted' }, 'The next event of this type starts with these tasks. Events already planned keep theirs. Types are also edited in Tasks & Areas › Event types.')],
+      h('p', { class: 'muted' }, 'The next event of this type starts with these tasks. Events already planned keep theirs. Types are also edited in Tasks & Areas › Typical month & event types.')],
     actions: [h('span', { class: 'spacer' }),
       h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'),
       h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Save')],
@@ -545,7 +544,8 @@ export function mountMonthSetup(container) {
         h('div', {}, h('h1', {}, setup ? `Set up ${setup.title}` : 'Set up'),
           h('p', { class: 'muted' }, 'Usually prepared around the 10th for the month after. When nothing changes, creating the month is enough.')),
         setup ? h('div', { class: 'page-actions' },
-          h('a', { class: 'btn', href: '#/tasks' }, icon('layers'), 'Tasks of this month'),
+          h('a', { class: 'btn', href: '#/tasks', onclick: (e) => { e.preventDefault(); openBoard({ side: 'month' }); } },
+            icon('layers'), 'Tasks of this month'),
           changes(h('button', { class: 'btn', type: 'button', title: 'Fill empty shifts from the regular week',
             onclick: () => changeMonth('regulars/apply', {}, undefined) }, icon('repeat'), 'Apply the regular week')),
           h('a', { class: 'btn primary', href: '#/availability' }, 'Next: availability', icon('right'))) : null),

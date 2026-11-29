@@ -104,3 +104,13 @@ export function openMenu(anchor, items, onPick) {
 export function settingsLink(part, label, className = 'link') {
   return h('a', { class: className, href: '#/settings', onclick: () => setSession({ settingsFocus: part }) }, label);
 }
+
+/**
+ * Open Tasks & Areas on what `lens` names: `side` ('month': the month at the top,
+ * 'typical': the typical month and the event types), and an `eventId` or a `typeId`
+ * (none: the usual tasks). The one way any screen asks for the board.
+ */
+export function openBoard(lens = {}) {
+  setSession({ tasksLens: { side: 'month', eventId: null, typeId: null, ...lens } });
+  window.location.hash = '#/tasks';
+}

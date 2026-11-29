@@ -72,9 +72,34 @@
 .prio-tag.critical { background: var(--bad-weak); color: var(--bad); }
 .prio-tag.optional { background: var(--chip); color: var(--text-3); }
 .add-task { margin: var(--space-2); justify-content: flex-start; }
-.scope-bar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2) var(--space-3); background: var(--accent-weak); border: 1px solid var(--accent-line); border-radius: var(--radius-lg); }
-.scope-select { font-weight: 600; min-width: 11rem; }
-.scope-note { font-size: var(--fs-sm); }
+/* The two sides (the month at the top, or the typical month), and what the board shows. */
+.scope-row { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
+.scope-row .segmented button:disabled { opacity: 0.6; cursor: default; }
+.scope-note { margin: 0; font-size: var(--fs-sm); }
+.show-row { display: flex; align-items: center; gap: var(--space-2) var(--space-3); flex-wrap: wrap; }
+.show-choices { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
+.show-choice { max-width: 16rem; }
+.show-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.show-choice .count { flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.show-choice[aria-pressed="true"] .count { color: inherit; }
+.small-link { font-size: var(--fs-sm); }
+.board-tools { margin-left: auto; display: flex; gap: var(--space-2); flex-wrap: wrap; }
+/* What is on the board, when it is not the usual tasks (an event type). */
+.lens-strip { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2) var(--space-3); background: var(--accent-weak); border: 1px solid var(--accent-line); border-radius: var(--radius-lg); }
+.lens-name { font-size: var(--fs-md); }
+.lens-note { font-size: var(--fs-sm); }
+/* A card that is clicked, not dragged; with arrows, it holds its main button and the two arrows. */
+.task-card.plain { cursor: pointer; }
+.task-card.has-arrows { flex-direction: row; align-items: flex-start; gap: 0; padding: 0; cursor: default; }
+.task-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius); background: none; text-align: left; }
+.task-card.has-arrows .move-pair { flex-direction: column; align-self: flex-start; padding: 2px; }
+.task-card-note { color: var(--accent); }
+/* "+ Add an area", "+ Another area": the last column of a board, dashed. */
+.area-column.add-column { flex-direction: row; align-items: center; justify-content: center; gap: var(--space-2); min-height: 6rem; border-style: dashed; border-color: var(--line-strong); background: none; box-shadow: none; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
+.area-column.add-column:hover { border-color: var(--accent); color: var(--accent); }
+/* "For event types: Retreat 1 · Festival 2", at the end of a column. */
+.area-events { margin: 0; padding: 0 var(--space-3) var(--space-2); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); font-size: var(--fs-xs); color: var(--text-3); }
+.area-events .link { font-weight: 500; color: var(--text-2); }
 .config-template-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .config-template-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--fs-sm); padding: 2px 0; }
 
@@ -327,20 +352,17 @@ a.tile:hover { border-color: var(--line-strong); }
 .select.small.exception { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .badge.info { background: var(--accent-weak, var(--chip)); color: var(--accent); }
 
-/* Tasks & Areas: tabs, and the Event types board */
-.page-tabs .count { margin-left: 0.35em; color: var(--text-3); }
-.type-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(30rem, 1fr)); gap: var(--space-4); align-items: start; }
-.type-card { gap: var(--space-3); }
-.type-card .card-title { gap: var(--space-2); }
-.type-card .card-title .btn { margin-left: auto; }
-.add-type { flex-direction: row; align-items: center; justify-content: center; gap: var(--space-2); min-height: 5rem; border-style: dashed; color: var(--text-2); background: none; font-size: var(--fs-sm); }
-.add-type:hover { border-color: var(--accent); color: var(--accent); }
+/* Tasks & Areas: an event type with no task yet; the quick fills of a new type */
 .empty-start { max-width: 46rem; display: flex; flex-direction: column; gap: var(--space-3); }
-.empty-start h2, .empty-start p { margin: 0; }
-.starter-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: var(--space-3); }
-.starter { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); text-align: left; font-size: var(--fs-sm); box-shadow: var(--shadow-soft); }
-.starter:hover { border-color: var(--accent); }
-@media (max-width: 760px) { .type-cards { grid-template-columns: 1fr; } }
+.empty-start p { margin: 0; }
+.quick-fill { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .scope-row .segmented { max-width: 100%; }
+  .scope-row .segmented button { height: auto; min-height: calc(var(--control-h) - 4px); padding-block: var(--space-1); white-space: normal; }
+  .board-tools { margin-left: 0; width: 100%; }
+  .show-choice { max-width: 11rem; }
+  .lens-note { flex-basis: 100%; }
+}
 
 /* Publish */
 .doc-cards { grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); max-width: none; align-items: stretch; }
