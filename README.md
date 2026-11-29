@@ -129,9 +129,11 @@ folder.
   also across the end of a month; suggestions never go over them). *Only the
   tasks of their skills*, under their skills, keeps the tasks anyone can do
   from someone who can do only a few things ("Assign anyway" still can).
-  *Skills grid* ticks skills for many people at once, adds a skill (*New skill*)
-  and renames or deletes one (click its name); *Import people* adds a pasted
-  list or a file.
+  *Skills* (at the top of People and of Tasks & Areas) lists every skill with
+  how many people hold it and the tasks that need it: click one to rename or
+  delete it (a skill a task still needs cannot be deleted), *New skill* ends
+  the list. *Skills grid* ticks skills for many people at once (a skill's name
+  opens that skill); *Import people* adds a pasted list or a file.
 - **Tasks & Areas**: each month has its own tasks. Pick the month at the top;
   *Use the configuration of…* takes another month's tasks or a template, *Save
   as template…* keeps the current ones for later. Drag cards to reorder them.

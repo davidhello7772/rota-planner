@@ -158,6 +158,10 @@ a.tile:hover { border-color: var(--line-strong); }
 .item-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-2); width: 100%; padding: var(--space-2); border: 0; border-radius: var(--radius); background: none; text-align: left; font-size: var(--fs-sm); }
 .item:hover { background: var(--surface-2); }
+/* "+ New skill": the last line of a list, adding to it. */
+.item.item-add { align-items: center; color: var(--accent); font-weight: 600; }
+.item-add svg.icon { flex: none; width: 0.875rem; height: 0.875rem; }
+.item-add:hover { background: var(--accent-weak); }
 .day-items { margin: 0; padding-left: 1.1rem; font-size: var(--fs-sm); }
 
 /* ---- Availability ------------------------------------------------------- */

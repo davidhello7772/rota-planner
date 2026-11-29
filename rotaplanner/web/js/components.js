@@ -140,9 +140,12 @@ function overlay(kind, { title, subtitle, body, actions, onClose, wide, changes:
     backdrop.remove();
     openOverlays.splice(openOverlays.indexOf(backdrop), 1);
     document.removeEventListener('keydown', onKey, true);
-    // Back to what opened it; if a redraw replaced it, to the overlay below or the page.
+    // Back to what opened it; if a redraw replaced it, to its new copy (same `data-focus-id`),
+    // else to the overlay below or the page.
     const below = openOverlays.at(-1);
-    const target = previous?.isConnected ? previous : below?.querySelector('button, input, select') || document.getElementById('content');
+    const focusId = previous?.dataset?.focusId;
+    const again = !previous?.isConnected && focusId ? document.querySelector(`[data-focus-id="${CSS.escape(focusId)}"]`) : null;
+    const target = previous?.isConnected ? previous : again || below?.querySelector('button, input, select') || document.getElementById('content');
     target?.focus({ preventScroll: true });
     onClose?.();
   };

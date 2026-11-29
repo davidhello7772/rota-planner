@@ -216,14 +216,63 @@ def save_skill(catalog: Catalog, data: Json) -> Skill:
     return skill
 
 
+def skill_tasks(catalog: Catalog, elsewhere: Iterable[Any] = ()) -> Dict[str, List[str]]:
+    """For each skill id, the names of the tasks that need it, in alphabetical order:
+    the tasks in use of the typical month and of ``elsewhere`` (months, templates),
+    and the tasks of the event types. A skill no task needs is not listed."""
+    names: Dict[str, set] = {}
+    for config in (catalog, *elsewhere):
+        for task in config.tasks:
+            if task.skill_id and not task.archived:
+                names.setdefault(task.skill_id, set()).add(task.name)
+    for event_type in catalog.event_types:
+        for task in event_type.tasks:
+            if task.skill_id:
+                names.setdefault(task.skill_id, set()).add(task.name)
+    return {skill_id: sorted(found) for skill_id, found in names.items()}
+
+
+def _a_few(names: List[str]) -> str:
+    """The first three names, then "and more"."""
+    return f"{', '.join(names[:3])}{' and more' if len(names) > 3 else ''}"
+
+
+def skill_refusal(names: List[str]) -> str:
+    """Why a skill that these tasks need cannot be deleted."""
+    return (f"This skill is needed for {_a_few(names)}. "
+            "Change those tasks first (in every month that has them).")
+
+
+def skills_overview(catalog: Catalog, people: List[Person], elsewhere: Iterable[Any] = ()) -> List[Json]:
+    """Every skill, in the catalog's order, with who holds it (people on the rota)
+    and the tasks that need it, in words ready for the screen. ``can_delete`` and
+    ``why_not`` say exactly what ``delete_skill`` would do."""
+    needed = skill_tasks(catalog, elsewhere)
+    on_rota = [p for p in people if p.active and not p.archived]
+    result = []
+    for skill in catalog.skills:
+        holders = sum(1 for p in on_rota if skill.id in p.skills)
+        tasks = needed.get(skill.id, [])
+        result.append({
+            "id": skill.id,
+            "name": skill.name,
+            "people": holders,
+            "people_text": ("Nobody on the rota has it yet" if holders == 0
+                            else "1 person on the rota has it" if holders == 1
+                            else f"{holders} people on the rota have it"),
+            "tasks": tasks,
+            "tasks_text": f"Needed by {_a_few(tasks)}" if tasks else "No task needs it",
+            "can_delete": not tasks,
+            "why_not": skill_refusal(tasks) if tasks else "",
+        })
+    return result
+
+
 def delete_skill(catalog: Catalog, people: List[Person], skill_id: str, elsewhere: Iterable[Any] = ()) -> None:
     """Remove a skill. ``elsewhere``: other configurations (months, templates) whose tasks may need it."""
-    configs = [catalog, *elsewhere]
-    users = sorted({t.name for c in configs for t in c.tasks if t.skill_id == skill_id and not t.archived}
-                   | {t.name for et in catalog.event_types for t in et.tasks if t.skill_id == skill_id})
+    users = skill_tasks(catalog, elsewhere).get(skill_id)
     if users:
-        raise ValueError(f"This skill is needed for {', '.join(users[:3])}{' and more' if len(users) > 3 else ''}. "
-                         "Change those tasks first (in every month that has them).")
+        raise ValueError(skill_refusal(users))
     catalog.skills = [s for s in catalog.skills if s.id != skill_id]
     for person in people:
         if skill_id in person.skills:

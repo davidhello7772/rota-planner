@@ -283,6 +283,19 @@ class ServerTest(unittest.TestCase):
         self.assertIn("needed for", body["error"])
         self.assertIn("cook", [s["id"] for s in self.json("GET", "/api/setup")[1]["catalog"]["skills"]])
 
+    def test_setup_lists_each_skill_with_people_and_tasks(self):
+        setup = self.json("GET", "/api/setup")[1]
+        self.assertEqual([s["id"] for s in setup["skills"]], [s["id"] for s in setup["catalog"]["skills"]])
+        self.assertTrue(all(set(s) == {"id", "name", "people", "people_text", "tasks", "tasks_text", "can_delete", "why_not"}
+                            for s in setup["skills"]))
+        cook = next(s for s in setup["skills"] if s["id"] == "cook")
+        holders = [p for p in setup["people"] if p["active"] and not p["archived"] and "cook" in p["skills"]]
+        self.assertEqual(cook["people"], len(holders))
+        self.assertTrue({"Lunch cook", "Supper cook"} <= set(cook["tasks"]))
+        self.assertFalse(cook["can_delete"])
+        refusal = self.json("POST", "/api/skills/delete", {"id": "cook"})[1]["error"]
+        self.assertEqual(cook["why_not"], refusal)  # the list says what deleting would say
+
     def test_areas_and_the_tasks_of_an_event_type_are_put_in_order(self):
         order = lambda scope: [a["id"] for a in self.json("GET", f"/api/config?scope={scope}")[1]["areas"]]  # noqa: E731
         self.assertEqual(order("typical"), ["kitchen", "security"])

@@ -6,7 +6,7 @@ import { errorText, failed, fullName, saveSetup, WEEKDAYS } from '../setup.js';
 import { api } from '../api.js';
 import { setSession, state } from '../state.js';
 import { toast } from '../ui.js';
-import { newSkill } from './tasks.js';
+import { editSkill, openSkills, skillInfo } from '../skills.js';
 
 
 const FILTERS = [
@@ -274,41 +274,8 @@ function listView(setup, people) {
     h('td', { class: 'muted note-cell' }, person.note || '')))));
 }
 
-/** One skill: its name, or deleting it (the program refuses while a task still needs it). */
-function editSkill(skill, holders) {
-  const name = textInput(skill.name, { autofocus: true });
-  const fail = (error) => formError(dialog.panel.querySelector('.modal-body'), errorText(error));
-  const save = async () => {
-    try {
-      await saveSetup('skills/save', { skill: { id: skill.id, name: name.value } }, { message: 'Skill saved' });
-      dialog.close();
-    } catch (error) { fail(error); }
-  };
-  let sure = false;
-  const remove = h('button', { class: 'btn ghost danger', type: 'button', onclick: async () => {
-    if (!sure) {  // asked twice: it comes off everyone who has it
-      sure = true;
-      remove.textContent = 'Yes, delete this skill';
-      return;
-    }
-    try {
-      await saveSetup('skills/delete', { id: skill.id }, { message: `${skill.name} deleted` });
-      dialog.close();
-    } catch (error) { fail(error); }
-  } }, 'Delete…');
-  const dialog = openDialog({ changes: true,
-    title: skill.name, subtitle: `Held by ${holders} of the people on the rota`,
-    body: [field('Name', name),
-      h('p', { class: 'field-hint' }, 'Deleting a skill takes it off everyone who has it. A skill that a task still needs cannot be deleted: change those tasks first.')],
-    actions: [remove, h('span', { class: 'spacer' }),
-      h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'),
-      h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Save')],
-  });
-}
-
 function gridView(setup, people) {
   const skills = setup.catalog.skills;
-  const counts = new Map(skills.map((s) => [s.id, setup.people.filter((p) => p.active && !p.archived && p.skills.includes(s.id)).length]));
   const toggleSkill = async (person, skill, button) => {
     const on = button.getAttribute('aria-pressed') !== 'true';
     button.setAttribute('aria-pressed', String(on));
@@ -321,10 +288,13 @@ function gridView(setup, people) {
   };
   return h('div', { class: 'skills-scroll', dataset: { scrollId: 'skills' } }, h('table', { class: 'table skills-grid' },
     h('thead', {}, h('tr', {}, h('th', { class: 'sticky' }, 'Person'),
-      skills.map((s) => h('th', { class: 'skill-head' },
-        h('button', { class: 'skill-name', type: 'button', title: `${s.name}: rename or delete`, 'aria-label': `${s.name}: rename or delete`,
-          onclick: () => editSkill(s, counts.get(s.id)) }, h('span', {}, s.name)),
-        h('small', {}, String(counts.get(s.id))))))),
+      skills.map((s) => {
+        const info = skillInfo(setup, s.id);  // who holds it, the tasks that need it: as the program says
+        return h('th', { class: 'skill-head' },
+          h('button', { class: 'skill-name', type: 'button', title: `${s.name}: rename or delete`, 'aria-label': `${s.name}: rename or delete`,
+            dataset: { focusId: `skill-head-${s.id}` }, disabled: !info, onclick: () => editSkill(info) }, h('span', {}, s.name)),
+          info ? h('small', { title: info.people_text }, String(info.people)) : null);
+      }))),
     h('tbody', {}, people.map((person) => h('tr', { class: !person.active && 'inactive' },
       h('th', { class: 'sticky', scope: 'row' }, h('button', { class: 'link', type: 'button', onclick: () => editPerson(person) }, person.name)),
       skills.map((skill) => h('td', {}, changes(h('button', {
@@ -352,6 +322,7 @@ export function mountPeople(container) {
       h('header', { class: 'page-head' },
         h('div', {}, h('h1', {}, 'People'), h('p', { class: 'muted' }, `${active} on the rota · ${setup.people.length - active} not on the rota`)),
         h('div', { class: 'page-actions' },
+          h('button', { class: 'btn', type: 'button', onclick: openSkills }, icon('check'), 'Skills'),
           changes(h('button', { class: 'btn', type: 'button', onclick: importPeople }, icon('users'), 'Import people')),
           changes(h('button', { class: 'btn primary', type: 'button', onclick: () => editPerson(null) }, icon('plus'), 'Add a person')))),
       h('div', { class: 'page-tools' },
@@ -359,10 +330,7 @@ export function mountPeople(container) {
         segmented(FILTERS, directory.filter, { label: 'Show', onchange: (filter) => setSession({ directory: { ...directory, filter } }) }),
         h('span', { class: 'spacer' }),
         segmented([{ value: 'list', label: 'List' }, { value: 'grid', label: 'Skills grid' }], directory.view,
-          { label: 'View', onchange: (view) => setSession({ directory: { ...directory, view } }) }),
-        directory.view === 'grid'
-          ? changes(h('button', { class: 'btn', type: 'button', onclick: () => newSkill(() => {}) }, icon('plus'), 'New skill'))
-          : null),
+          { label: 'View', onchange: (view) => setSession({ directory: { ...directory, view } }) })),
       people.length
         ? (directory.view === 'grid' ? gridView(setup, people) : listView(setup, people))
         : h('p', { class: 'empty' }, directory.query ? 'Nobody matches.' : 'Nobody here yet. Add people one by one, or import a list.'));

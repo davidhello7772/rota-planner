@@ -2,14 +2,14 @@
 import { changes, chipChoice, field, formError, numberInput, openDialog, openDrawer, segmented, select, textInput } from '../components.js';
 import { h, replaceKeepingFocus } from '../dom.js';
 import { icon } from '../icons.js';
-import { errorText, failed, headcountSummary, partsText, PERIOD_LABELS, PRIORITY_LABELS, saveSetup, skillName, timeText, WEEKDAYS } from '../setup.js';
+import { errorText, failed, headcountSummary, partsText, PERIOD_LABELS, PRIORITY_LABELS, skillName, timeText, WEEKDAYS } from '../setup.js';
 import { api, monthPath } from '../api.js';
 import { readOnly, setMonth, setSession, state } from '../state.js';
 import { hint } from '../help.js';
 import { eventTypesBoard } from './eventtypes.js';
 import { changed, needPen } from '../actions.js';
+import { openSkills, skillSelect } from '../skills.js';
 
-const NEW_SKILL = '__new__';
 const TYPICAL = 'typical';
 
 /** The configuration being edited: a month's own tasks, or the typical month. */
@@ -33,34 +33,9 @@ async function saveConfig(path, body, message = null) {
 
 const configOf = () => state.session.config;
 
-// ---- A new skill, with "who can do this?" (also from People › Skills grid) ---
-
-export function newSkill(onCreated) {
-  const setup = state.session.setup;
-  const name = textInput('', { autofocus: true, placeholder: 'e.g. First aid' });
-  const who = chipChoice(setup.people.filter((p) => p.active && !p.archived)
-    .sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ value: p.id, label: p.name })), [], { label: 'Who can do this?' });
-  const save = async () => {
-    try {
-      const result = await saveSetup('skills/save', { skill: { name: name.value }, people: who.getValue() }, { message: 'Skill added' });
-      dialog.close();
-      onCreated(result.catalog.skills.find((s) => s.name.toLowerCase() === name.value.trim().toLowerCase()));
-    } catch (error) {
-      formError(dialog.panel.querySelector('.modal-body'), errorText(error));
-    }
-  };
-  const dialog = openDialog({ changes: true,
-    title: 'New skill', wide: true,
-    body: [field('Name', name), h('h3', { class: 'form-section' }, 'Who can do this?'), who],
-    actions: [h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'),
-      h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Add skill')],
-  });
-}
-
 // ---- One task -------------------------------------------------------------
 
 export function editTask(task, areaId) {
-  const setup = state.session.setup;
   const t = task || { name: '', area_id: areaId, skill_id: null, start: '', end: '', time_label: '',
     hours: 0, headcount: { default: 1 }, priority: 'normal' };
   const name = textInput(t.name, { autofocus: true });
@@ -79,18 +54,7 @@ export function editTask(task, areaId) {
       else if (clicked !== 'anytime') parts.setValue(chosen.filter((v) => v !== 'anytime'));
     },
   });
-  const skillOptions = () => [{ value: '', label: 'Anyone' }, ...state.session.setup.catalog.skills.map((s) => ({ value: s.id, label: s.name })),
-    { value: NEW_SKILL, label: 'New skill…' }];
-  const skill = select(skillOptions(), t.skill_id || '');
-  skill.addEventListener('change', () => {
-    if (skill.value !== NEW_SKILL) return;
-    skill.value = t.skill_id || '';
-    newSkill((created) => {
-      if (!created) return;
-      skill.replaceChildren(...select(skillOptions(), created.id).children);
-      skill.value = created.id;
-    });
-  });
+  const skill = skillSelect(t.skill_id);
   const priority = segmented(Object.entries(PRIORITY_LABELS).map(([value, text]) => ({ value, label: text })), t.priority, { label: 'Priority' });
 
   // How many people, per kind of day.
@@ -380,7 +344,7 @@ export function mountTasks(container) {
           h('p', { class: 'muted' }, 'What needs doing, when, by whom and how many. Each month has its own configuration. Drag cards to reorder them or move them to another area; the arrows move an area.')),
         h('div', { class: 'page-actions' },
           tabs,
-          changes(h('button', { class: 'btn', type: 'button', onclick: () => newSkill(() => {}) }, icon('plus'), 'New skill')),
+          h('button', { class: 'btn', type: 'button', onclick: openSkills }, icon('check'), 'Skills'),
           changes(h('button', { class: 'btn primary', type: 'button', onclick: () => editArea(null) }, icon('plus'), 'Add an area')))),
       h('div', { class: 'scope-bar' },
         h('span', { class: 'field-label' }, 'Configuration of'), scopePicker,

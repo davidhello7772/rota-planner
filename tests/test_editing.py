@@ -1,7 +1,8 @@
+import copy
 import unittest
 
 from rotaplanner import editing, people_import
-from rotaplanner.model import Assignment, Person, Regular, Settings
+from rotaplanner.model import Assignment, EventType, Person, Regular, Settings, Task
 
 from . import helpers as h
 from .xlsx_fixture import build_xlsx
@@ -150,6 +151,49 @@ class CatalogTest(unittest.TestCase):
         editing.delete_skill(self.catalog, self.people, skill.id)
         with self.assertRaises(ValueError):  # still needed by the cooks
             editing.delete_skill(self.catalog, self.people, "cook")
+
+    def test_the_skills_list_and_the_refusal_agree(self):
+        first_aid = editing.save_skill(self.catalog, {"name": "First aid"})  # needed by an event type's task
+        driver = editing.save_skill(self.catalog, {"name": "Driver"})        # needed by a month's task only
+        spare = editing.save_skill(self.catalog, {"name": "Juggling"})       # needed by nothing
+        self.catalog.event_types = [EventType("retreat", "Retreat", tasks=[
+            Task("aid", "kitchen", "First aid post", skill_id=first_aid.id)])]
+        month = h.month(self.catalog)
+        month.tasks.append(Task("shuttle", "kitchen", "Station shuttle", skill_id=driver.id))
+        self.catalog.tasks.append(Task("old", "kitchen", "Old shuttle", skill_id=driver.id, archived=True))  # archived: not counted
+        for person in self.people:
+            person.skills.append(first_aid.id)  # Dov is not on the rota: not counted
+        self.people[0].archived = True           # nor someone archived
+        self.people[1].skills.append(driver.id)
+
+        listed = {s["id"]: s for s in editing.skills_overview(self.catalog, self.people, [month])}
+        self.assertEqual(list(listed), ["cook", "guard", first_aid.id, driver.id, spare.id])  # the catalog's order
+        self.assertEqual(listed["cook"]["tasks"], ["Lunch cook", "Supper cook"])
+        self.assertEqual(listed["cook"]["tasks_text"], "Needed by Lunch cook, Supper cook")
+        self.assertEqual(listed[first_aid.id]["tasks"], ["First aid post"])
+        self.assertEqual(listed[driver.id]["tasks"], ["Station shuttle"])
+        self.assertEqual((listed[spare.id]["tasks"], listed[spare.id]["tasks_text"]), ([], "No task needs it"))
+        self.assertEqual((listed["cook"]["people"], listed["cook"]["people_text"]), (1, "1 person on the rota has it"))
+        self.assertEqual((listed[first_aid.id]["people"], listed[first_aid.id]["people_text"]),
+                         (2, "2 people on the rota have it"))
+        self.assertEqual(listed[spare.id]["people_text"], "Nobody on the rota has it yet")
+        self.assertEqual(editing.skills_overview(self.catalog, self.people)[3]["tasks"], [])  # without the month
+
+        for skill_id, entry in listed.items():
+            catalog, people = copy.deepcopy(self.catalog), copy.deepcopy(self.people)
+            if entry["can_delete"]:
+                self.assertEqual(entry["why_not"], "")
+                editing.delete_skill(catalog, people, skill_id, [month])
+                self.assertNotIn(skill_id, [s.id for s in catalog.skills])
+            else:
+                with self.assertRaises(ValueError) as refused:
+                    editing.delete_skill(catalog, people, skill_id, [month])
+                self.assertEqual(str(refused.exception), entry["why_not"])
+        self.assertEqual([s for s, e in listed.items() if e["can_delete"]], [spare.id])
+
+        many = [f"Task {n}" for n in range(1, 6)]
+        self.assertEqual(editing.skill_refusal(many), "This skill is needed for Task 1, Task 2, Task 3 and more. "
+                                                      "Change those tasks first (in every month that has them).")
 
     def test_task_form(self):
         task = editing.save_task(self.catalog, self.catalog, {

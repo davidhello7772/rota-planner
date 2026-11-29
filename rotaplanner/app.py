@@ -1026,6 +1026,8 @@ class App:
         """Everything the set-up screens show."""
         return {
             "catalog": self.catalog.to_dict(),
+            # Each skill with who holds it and the tasks that need it (the Skills window).
+            "skills": editing.skills_overview(self.catalog, self.people, self._task_configs()),
             "event_types": self._event_types_json(),
             "event_days": EVENT_TASK_DAYS,
             "people": [emails.public(p) for p in self.people],
@@ -1075,9 +1077,13 @@ class App:
             editing.set_person_skill(self.people, self.catalog, str(person_id), skill.id, True)
         return self._save_setup(people=True, catalog=True)
 
+    def _task_configs(self) -> List[Any]:
+        """The configurations besides the typical month whose tasks may need a skill:
+        every month, and the task templates."""
+        return [self.month(m) for m in self.store.list_months()] + list(self.templates)
+
     def delete_skill(self, body: Json) -> Json:
-        months_list = [self.month(m) for m in self.store.list_months()]
-        editing.delete_skill(self.catalog, self.people, str(body.get("id")), months_list + list(self.templates))
+        editing.delete_skill(self.catalog, self.people, str(body.get("id")), self._task_configs())
         return self._save_setup(people=True, catalog=True)
 
     def set_regular(self, body: Json) -> Json:
