@@ -801,7 +801,8 @@ class App:
 
     def save_type_need(self, body: Json) -> Json:
         """How many people a usual task needs during every new event of a type (None: as usual)."""
-        editing.set_type_need(self.catalog, body.get("type_id"), body.get("task_id"), body.get("people"))
+        # Ids as words, like every key of the numbers (a body can hold anything).
+        editing.set_type_need(self.catalog, str(body.get("type_id")), str(body.get("task_id")), body.get("people"))
         return self._save_setup(catalog=True)
 
     # Event types, edited on their own (Tasks & Areas): they live in the catalog.

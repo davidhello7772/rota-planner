@@ -106,7 +106,7 @@ export function mountTasks(container) {
       h('div', {}, h('h1', {}, 'Tasks & Areas'),
         h('p', { class: 'muted' }, type
           ? 'What needs doing, when, by whom and how many. Click a card to change it; the arrows set the order new events get.'
-          : event ? 'What this event needs on top of the usual tasks, only on its days. Click a card to change it.'
+          : event ? 'What this event needs on top of the usual tasks, only on its days, and the usual tasks it needs more or fewer of. Click a card to change it.'
             : 'What needs doing, when, by whom and how many. Drag cards to reorder them or move them to another area; the arrows move an area.')),
       h('div', { class: 'page-actions' },
         h('button', { class: 'btn', type: 'button', onclick: openSkills }, icon('check'), 'Skills')));

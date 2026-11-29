@@ -133,7 +133,7 @@ export function editUsualTask({ task, areaId = null, areas, subtitle, save }) {
         h('span', { class: 'field-hint' }, 'When people are short, essential tasks are filled first and optional ones left open.')),
       h('h3', { class: 'form-section' }, 'How many people?'),
       table,
-      h('p', { class: 'field-hint' }, 'On an event day, the larger of the weekday number and the event number applies. Single days can be changed on the rota itself.'),
+      h('p', { class: 'field-hint' }, 'On an event day, the larger of the weekday number and the event number applies. Single days can be changed on the rota itself. One event can say its own number for this task: Tasks & Areas › the event › “+ A usual task…”.'),
     ],
     actions: footer([
       task ? h('button', { class: 'btn ghost', type: 'button', onclick: () => attempt('tasks/duplicate', { id: t.id }, 'Task duplicated') }, 'Duplicate') : null,

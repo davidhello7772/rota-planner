@@ -255,8 +255,10 @@ function render(data, key) {
       onclick: () => { closePicker(); setHeadcount(taskId, date, cell.required + 1); } }, 'One more needed') : null,
     h('button', { class: 'btn small', title: 'This task is at other times on this day (a special meal…)',
       onclick: () => { closePicker(); changeTime(data, taskId, date); } }, '◷ Change the time this day'),
-    cell?.adjusted ? h('button', { class: 'btn small ghost', title: `Usually ${cell.usual}`,
-      onclick: () => { closePicker(); setHeadcount(taskId, date, null); } }, `Back to usual (${cell.usual})`) : null));
+    // "Usual" that day is the event's number when an event says one for this task (the program says which).
+    cell?.adjusted ? h('button', { class: 'btn small ghost', title: cell.usual_from ? `During ${cell.usual_from}: ${cell.usual}` : `Usually ${cell.usual}`,
+      onclick: () => { closePicker(); setHeadcount(taskId, date, null); } },
+    cell.usual_from ? `Back to the event’s number (${cell.usual})` : `Back to usual (${cell.usual})`) : null));
 
   const el = h('div', { class: 'popover picker', role: 'dialog', tabindex: '-1', 'aria-label': `Choose someone for ${data.task.name}`,
     onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); closePicker(); } } },

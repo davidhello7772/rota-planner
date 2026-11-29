@@ -248,6 +248,21 @@ export function eventSubject(event, context) {
     },
     removeTask: (task) => send('events/tasks/delete', { id: task.id }, undefined),
     moveTask: null,  // an event's tasks keep the order they were added in
+    // Usual tasks with a number of their own during this event (the program's rows and words).
+    needs: event.usual || [],
+    needChoices: event.usual_choices || [],
+    needsTitle: 'Usual tasks, different during this event',
+    duringText: `during ${event.name}`,
+    duringLead: `During ${event.name}`,
+    needNote: 'On every day of the event. Closures, and a number typed for one day on the rota, still win.',
+    saveNeed: async ({ task_id: taskId, people, forType = false }) => {
+      // The message is the step's own name, then what else the program says (people placed by hand beyond
+      // the number, what the type did); Undo is the event's only.
+      const answer = await changeMonth('events/needs/save', { event_id: event.id, task_id: taskId, people, for_type: forType },
+        (step, result) => [step?.label, result.need?.text, result.for_type?.text].filter(Boolean).join(' · '));
+      if (answer.for_type?.changed) loadSetup().catch(() => {});  // the types (Tasks & Areas, typical side) changed
+      return answer;
+    },
   };
 }
 
@@ -278,12 +293,14 @@ export async function openEventTask(eventId, { taskId = null, areaId = null } = 
 
 // ---- Event settings --------------------------------------------------------------
 
-/** "Its 3 tasks: Registration, Hot chocolate, Car park." */
+/** "Its 3 tasks: Registration, Hot chocolate, Car park.", and "It also says how many people 2 usual tasks need." */
 function tasksText(event) {
   const n = event.tasks.length;
   const names = event.tasks.map((t) => t.name).join(', ');
-  if (!n) return 'No task of its own yet.';
-  return n === 1 ? `Its task: ${names}.` : `Its ${n} tasks: ${names}.`;
+  const own = !n ? 'No task of its own yet.' : n === 1 ? `Its task: ${names}.` : `Its ${n} tasks: ${names}.`;
+  const usual = event.usual?.length || 0;
+  if (!usual) return own;
+  return `${own} It also says how many people ${usual} usual ${usual === 1 ? 'task needs' : 'tasks need'}.`;
 }
 
 /**
@@ -395,7 +412,7 @@ export async function openEventSettings(eventId = null, { start: day = null, onA
       kind ? h('div', { class: 'form-grid' }, field('Name', name), typeField) : [field('Name', name), noTypes],
       h('div', { class: 'form-grid' }, field('First day', start), field('Last day', end)),
       big,
-      h('p', { class: 'field-hint' }, 'It can run into the month before or after: those days are planned with their own month, and the event is printed whole. During the event, usual tasks use their “Event day” numbers.')],
+      h('p', { class: 'field-hint' }, 'It can run into the month before or after: those days are planned with their own month, and the event is printed whole. During the event, a usual task uses its “Event day” number, unless the event says its own number for it (Tasks & Areas).')],
     actions: [event ? h('button', { class: 'btn ghost danger', type: 'button', onclick: remove }, 'Remove') : null,
       h('span', { class: 'spacer' }),
       h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'),
@@ -410,5 +427,5 @@ export async function openEventSettings(eventId = null, { start: day = null, onA
         if (!await save()) return;  // saved first (which closes the window); a refusal stays in the form
       } else dialog.close();
       openBoard({ side: 'month', eventId: event.id });
-    } }, event.tasks.length ? 'See or change its tasks' : 'Add its tasks')));
+    } }, event.tasks.length || event.usual?.length ? 'See or change its tasks' : 'Add its tasks')));
 }

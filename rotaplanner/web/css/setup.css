@@ -108,6 +108,20 @@ button.lens-name { overflow-wrap: anywhere; }
 /* "+ Add an area", "+ Another area": the last column of a board, dashed. */
 .area-column.add-column { flex-direction: row; align-items: center; justify-content: center; gap: var(--space-2); min-height: 6rem; border-style: dashed; border-color: var(--line-strong); background: none; box-shadow: none; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
 .area-column.add-column:hover { border-color: var(--accent); color: var(--accent); }
+/* An event's (or a type's) usual tasks with a number of their own: under a dashed line, small
+   cards tinted like the "Event day" column of a usual task's form, then "+ A usual task…". */
+.column-divider { margin: var(--space-1) var(--space-2) 0; padding: var(--space-2) var(--space-1) var(--space-1); border-top: 1px dashed var(--line-strong); font-size: var(--fs-xs); font-weight: 600; color: var(--text-3); }
+.need-cards { flex: none; display: flex; flex-direction: column; gap: var(--space-1); padding: 0 var(--space-2); }
+.need-card { display: flex; flex-direction: column; gap: 1px; padding: var(--space-1) var(--space-2); border: 1px solid var(--warn-line); border-radius: var(--radius); background: var(--warn-weak); color: var(--text); text-align: left; cursor: pointer; }
+.need-card:hover { border-color: var(--warn); }
+.need-card-name { font-weight: 600; font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.need-card-line { font-size: var(--fs-xs); color: var(--text-2); }
+.need-card-line.faint { color: var(--text-3); }
+.add-task + .add-need { margin-top: 0; }  /* right under "+ Add a task" (no card of this kind in the column) */
+/* "During Winter festival, Lunch cook needs [4] people a day." */
+.need-line { display: block; margin-bottom: var(--space-3); line-height: 2.25; }
+.need-line .input.num { display: inline-block; width: 4.5rem; margin: 0 var(--space-1); text-align: center; }
+.need-line .input.num:disabled { opacity: 0.5; }
 /* "For event types: Retreat 1 · Festival 2", at the end of a column. */
 .area-events { margin: 0; padding: 0 var(--space-3) var(--space-2); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); font-size: var(--fs-xs); color: var(--text-3); }
 .area-events .link { font-weight: 500; color: var(--text-2); }
@@ -352,6 +366,7 @@ a.tile:hover { border-color: var(--line-strong); }
 /* Tasks & Areas: an event type with no task yet; the quick fills of a new type */
 .empty-start { max-width: 46rem; display: flex; flex-direction: column; gap: var(--space-3); }
 .empty-start p { margin: 0; }
+.empty-start .card-actions { flex-wrap: wrap; }
 .quick-fill { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 @media (max-width: 760px) {
   .scope-row .segmented { max-width: 100%; }

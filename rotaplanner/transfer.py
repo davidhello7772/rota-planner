@@ -160,7 +160,8 @@ def checked(documents: Dict[str, Json]) -> Dict[str, Json]:
             raise TransferError("The content is not what Rota Planner expects.")
         people = [Person.from_dict(p) for p in documents.get("people.json", {}).get("people", [])]
         settings = Settings.from_dict(documents.get("settings.json", {}))
-        [ConfigTemplate.from_dict(t) for t in documents.get("templates.json", {}).get("templates", [])]
+        templates = [ConfigTemplate.from_dict(t) for t in documents.get("templates.json", {}).get("templates", [])]
+        months: List[Month] = []
         for name, document in documents.items():
             match = MONTH_NAME.match(name)
             if not match:
@@ -171,6 +172,8 @@ def checked(documents: Dict[str, Json]) -> Dict[str, Json]:
             if not all(_numbers_fit(e) for e in month.events):
                 raise TransferError("The content is not what Rota Planner expects.")
             view.month_view(month, catalog, people, settings)
+            months.append(month)
+        _set_up_screens_work(catalog, people, months, templates)
     except TransferError:
         raise
     except StoreError as error:
@@ -178,6 +181,23 @@ def checked(documents: Dict[str, Json]) -> Dict[str, Json]:
     except Exception:  # noqa: BLE001 — whatever is wrong with it, the file is not usable
         raise TransferError("The content is not what Rota Planner expects.") from None
     return documents
+
+
+def _set_up_screens_work(catalog: Catalog, people: List[Person], months: List[Month],
+                         templates: List[ConfigTemplate]) -> None:
+    """What the set-up screens work out besides a month's view must not raise
+    either: the list of skills (the names of the tasks that need each one, in
+    every month and template), and for each task of the typical month, of an
+    event type or of a month, how many people it usually needs and the most it
+    ever asks for (Tasks & Areas, "Start from")."""
+    editing.skills_overview(catalog, people, [*months, *templates])
+    tasks = [*catalog.tasks, *(t for event_type in catalog.event_types for t in event_type.tasks),
+             *(t for month in months for t in month.tasks)]
+    for task in tasks:
+        demand.usual_need(task)
+        demand.most_people(task)
+    for event_type in catalog.event_types:
+        editing.task_groups(event_type.tasks)
 
 
 def _numbers_fit(item: Any) -> bool:

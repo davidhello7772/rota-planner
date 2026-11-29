@@ -154,7 +154,7 @@ def month_view(
             change = month.time_changes.get(f"{task.id}|{iso}")
             # A number of its own for this day; not when no place shows ("Not needed" says it).
             need = demand.day_need(month, task, iso, required) if count else None
-            # An event that says how many this usual task needs that day, when its number holds.
+            # The event that says how many this usual task needs that day: "usual" below is then its number.
             during = demand.event_need(task, iso, month.events)
             cells[f"{task.id}|{iso}"] = {
                 "time": schedule.task_on(task.id, iso).time_text() if change else None,
@@ -163,8 +163,7 @@ def month_view(
                 "adjusted": iso in adjusted_days,
                 "closed": closed.label if closed else None,
                 "need": need,   # None, or the day's own number and its words
-                "usual_from": during[0].name if (during and during[1] == required and closed is None
-                                                 and iso not in adjusted_days) else None,
+                "usual_from": during[0].name if during else None,
                 "slots": slots,
             }
     summary = checks.summarize(schedule, statuses).to_dict()

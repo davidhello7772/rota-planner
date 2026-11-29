@@ -144,8 +144,8 @@ folder.
   tasks or a template, *Save as a task template…* keeps the current ones for
   later. Drag cards to reorder them; *+ Add an area* is the last column. An
   event, or an event type, is a board like the usual tasks: click a card to
-  change it, *+ Add a task* ends each column, *+ Another area* is for an area
-  with nothing yet; *+ New event type* (with *Start with: Retreat · Festival*)
+  change it, *+ Add a task* ends each column, *+ Another area* opens the column
+  of an area with nothing yet; *+ New event type* (with *Start with: Retreat · Festival*)
   adds a type.
 - **Regular week**: who does the same task on the same weekday (every week,
   odd or even weeks, or the 1st…last of the month).
@@ -219,7 +219,8 @@ folder.
 ## Events
 
 An event (retreat, festival…) makes its days "event days", on which usual
-tasks use their *Event day* number of people. It can have **tasks of its
+tasks use their *Event day* number of people, unless the event says its own
+number for a task (see below). It can have **tasks of its
 own**: in *Set up › Events and retreats*, press *Add an event* (the last line
 of the list) and give its name, days and **type**; it gets the tasks of that
 type, and the message says how many, with *Its tasks* to see them. They are
@@ -247,6 +248,19 @@ that type added later; events already planned keep theirs.
 Every task is always on the rota to fill; *Print its tasks on the main rota
 too*, on the event's board, decides the printed main rota. An event can run from the end of a
 month into the next: it stays one event, planned and printed whole.
+
+A **usual task can need more people, fewer or nobody during an event** (the
+kitchen needs 4 during the festival, the cafe is closed during a silent
+retreat): on the event's board, *+ A usual task…* in the area's column (while
+the event has nothing yet: *A usual task needs more or fewer…*), choose the
+task, then the number of people a day or *Not needed during it*. Its card,
+under *Usual tasks, different during this event*, says the number and the
+usual one; click it to change it or go *Back to usual*. The number holds on
+every day of the event; a closure, or a number typed for one day on the rota,
+still wins. With a lower number, regular-week placements beyond it are taken
+off (Undo puts them back) and people placed by hand stay, flagged. Tick *Also
+for every new …* and the event's type remembers the number; a type's board has
+the same cards, and every new event of that type starts with them.
 
 ## Working on the rota
 

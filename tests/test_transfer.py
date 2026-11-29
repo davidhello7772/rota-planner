@@ -117,6 +117,28 @@ class TransferTest(unittest.TestCase):
                 with self.assertRaises(transfer.TransferError, msg=f"{name} {bad}"):
                     transfer.checked(documents)
 
+    def test_what_the_set_up_screens_work_out_is_checked_too(self):
+        """A file that would break Tasks & Areas or the Skills list is refused, not only one
+        that breaks a month's rota."""
+        transfer.checked(transfer._documents(self.here))   # as it is: fine
+
+        def typical_task_without_a_number(documents):
+            documents["catalog.json"]["tasks"][0]["headcount"] = {"default": None}
+
+        def type_task_without_a_number(documents):
+            task = dict(documents["catalog.json"]["tasks"][0], id="type-task", headcount={"default": "x"})
+            documents["catalog.json"]["event_types"] = [{"id": "t", "name": "Festival", "tasks": [task]}]
+
+        def month_task_with_a_skill_and_no_name(documents):
+            task = documents["months/2026-12.json"]["tasks"][0]
+            task["name"], task["skill_id"] = None, documents["catalog.json"]["skills"][0]["id"]
+
+        for change in (typical_task_without_a_number, type_task_without_a_number, month_task_with_a_skill_and_no_name):
+            documents = json.loads(json.dumps(transfer._documents(self.here)))
+            change(documents)
+            with self.assertRaises(transfer.TransferError, msg=change.__name__):
+                transfer.checked(documents)
+
 
 if __name__ == "__main__":
     unittest.main()

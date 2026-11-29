@@ -106,5 +106,16 @@ export function typeSubject(type, areas) {
       ids.splice(to, 0, ...ids.splice(from, 1));
       return send('event-types/tasks/order', { type_id: type.id, ids });
     },
+    // Usual tasks with a number of their own during such events: every new event of the type starts with them.
+    needs: type.usual || [],
+    needChoices: type.usual_choices || [],
+    needsTitle: 'Usual tasks, different during such events',
+    duringText: `during every ${type.name}`,
+    duringLead: `During every new ${type.name}`,
+    needNote: 'Events of this type added later start with it. Events already planned keep theirs.',
+    saveNeed: ({ task_id: taskId, people }) => saveSetup('event-types/needs/save', { type_id: type.id, task_id: taskId, people },
+      { message: people === null ? 'Back to usual' : 'Number saved' }),
+    // Numbers kept for tasks the typical month does not have: said under the strip (the program's words).
+    note: type.usual_elsewhere?.text || null,
   };
 }

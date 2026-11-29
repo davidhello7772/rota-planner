@@ -206,7 +206,7 @@ a.btn { text-decoration: none; }
 .zoom-name { min-width: 5.75rem; text-align: center; font-size: var(--fs-sm); color: var(--text-2); }
 
 .popover { position: fixed; z-index: 75; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
-.menu { padding: var(--space-1); min-width: 10rem; }
+.menu { padding: var(--space-1); min-width: 10rem; max-height: calc(100vh - 16px); overflow-y: auto; }  /* a long menu scrolls inside the window */
 .menu button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: var(--space-3); height: 2rem; padding: 0 var(--space-3); border: 0; border-radius: var(--radius); background: none; font-size: var(--fs-sm); text-align: left; }
 .menu button:hover, .menu button[aria-checked="true"] { background: var(--surface-2); }
 .menu button[aria-checked="true"]::after { content: "✓"; color: var(--accent); }
