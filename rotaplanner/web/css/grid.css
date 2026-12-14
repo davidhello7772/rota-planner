@@ -328,7 +328,7 @@ button.tile:hover { border-color: var(--line-strong); }
 .week-far { font-size: var(--fs-xs); color: var(--warn); }
 .chips-inline { display: flex; flex-wrap: wrap; gap: 3px; }
 .chips-inline span { padding: 1px 6px; border-radius: 999px; background: var(--surface); font-size: var(--fs-xs); color: var(--text-2); }
-.person-actions { display: flex; gap: var(--space-2); }
+.person-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .list-tools { display: flex; gap: var(--space-2); }
 .list-tools .search { flex: 1; }
 .list-note { margin: calc(-1 * var(--space-3)) 0 0; font-size: var(--fs-xs); }

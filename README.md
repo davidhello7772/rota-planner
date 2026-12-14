@@ -304,8 +304,9 @@ two (see *Several computers* below): each keeps its own copy.
 ## Sending the schedules by e-mail (optional)
 
 By default you copy each person's schedule into your own e-mail (*Publish ›
-For each person*). Rota Planner can also send them itself, each with the
-person's calendar file, from a Gmail or Google Workspace account. *Settings ›
+For each person*). Rota Planner can also send them itself, to one person or
+to everyone, with the person's calendar file if you wish, from a Gmail or
+Google Workspace account. *Settings ›
 Schedules by e-mail › Sending from Rota Planner › Set up…* offers two ways:
 
 1. **A Google script (no app password).** The window gives a small script to
@@ -327,14 +328,22 @@ Schedules by e-mail › Sending from Rota Planner › Set up…* offers two ways
    Either way a test message arrives in the account's own inbox. Google
    allows about 100 messages a day from a Gmail account, 1,500 from Google
    Workspace.
-3. *Publish › For each person › Send by e-mail…*: paste a list of names and
-   addresses (the availability form's reply sheet works as it is), check who
-   was recognised, choose who to write to (everyone, only where shifts
-   changed, only those not e-mailed yet), send.
+3. Give people their addresses: in each person's card (*People*), or with an
+   e-mail column when importing people or availability replies, or with
+   *Add addresses from a list…* in the window below (the availability form's
+   reply sheet works as it is).
+4. *Publish › For each person › E-mail everyone…* (also in the *S* window,
+   and offered right after *Publish for the residents*): choose who to write
+   to (everyone with shifts, only where shifts changed, only those not
+   e-mailed yet) and whether to attach each person's calendar file, then send.
+   Those without an address are named.
+5. To write to one person: *E-mail…* beside their schedule (the *S* window,
+   *Publish › For each person*, or *Build › People* with the person chosen).
+   Their address is filled in; type one if there is none, and tick *Keep it
+   for next time* to keep it.
 
-Addresses are still never kept: you give the list each time. The app password
-(or the script's key) stays in a private file on this computer; *Remove*
-turns sending off again.
+The app password (or the script's key) stays in a private file on this
+computer; *Remove* turns sending off again.
 
 ## Several computers, here or elsewhere
 

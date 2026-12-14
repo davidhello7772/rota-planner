@@ -177,11 +177,13 @@ class TwoPrograms(unittest.TestCase):
     def test_which_requests_need_the_pen(self):
         for path in ("/api/sync/apply", "/api/sync/pen", "/api/mail/test", "/api/data/export",
                      "/api/settings/message/preview", "/api/tasks/times",
-                     "/api/months/2026-12/availability/preview", "/api/months/2026-12/export"):
+                     "/api/months/2026-12/availability/preview", "/api/months/2026-12/export",
+                     "/api/people/emails/check", "/api/people/emails/preview", "/api/months/2026-12/mail/plan"):
             self.assertIsNotNone(PEN_FREE.fullmatch(path), path)
         for path in ("/api/people/save", "/api/months/2026-12/assign", "/api/months/2026-12/undo",
                      "/api/months/2026-12/redo", "/api/months/2026-12/history/go",
                      "/api/data/import/apply", "/api/months/create", "/api/months/2026-12/mail/send",
+                     "/api/months/2026-12/mail/one", "/api/people/emails/save",
                      "/api/months/2026-12/events/needs/save", "/api/event-types/needs/save"):
             self.assertIsNone(PEN_FREE.fullmatch(path), path)
 

@@ -237,15 +237,22 @@ synchronised, the secret never sent to the screen.
   key (`Sync.mail_link`), so one script serves them all. `tests/
   mail_script_cases.js` runs the script itself where Node is installed.
 
-People's addresses are still never stored. The coordinator gives a list when
-sending (`mail.read_list` accepts any table or `Name <address>` lines);
-`mail.preview` recognises each address by its fingerprint, else by name, and
-returns addresses masked. On Send the list is read again, messages are built
-with `email.message.EmailMessage` (one recipient each, the schedule text and
-the calendar file) and sent by a background thread; `mail.status` reports
-counts and names only. Addresses are dropped when the thread ends;
-`Month.mailed` keeps who was reached for which version. The server answers
-this computer only, so the list never crosses the network.
+Messages go to the addresses kept with the people (`Person.email`).
+`mail.plan` decides who is written to (everyone concerned, only where shifts
+changed, only those not e-mailed this version) and names those concerned
+without an address; `App.mail_send` follows it, and `App.mail_one` writes to
+one person, at their address or one typed then (kept on request;
+`App.check_email` says beforehand whether it is theirs, new, different or
+someone else's). A list of names and addresses adds some (`mail.read_list`
+accepts any table or `Name <address>` lines; `mail.preview` recognises each
+address by its fingerprint, else by name; `App.emails_save` keeps those
+confirmed). Messages are built with `email.message.EmailMessage` (one
+recipient each, the schedule text, the calendar file unless left out) and
+sent by a background thread, one sending at a time; `mail.status` reports
+counts and names only, and `Month.mailed` keeps who was reached for which
+version, never an address. Routes that keep an address or record `mailed`
+are outside `/api/mail/` (pen-free: this computer's own account), so they need
+the pen.
 
 ## Several computers (`sync.py`, `places.py`, `tls.py`)
 

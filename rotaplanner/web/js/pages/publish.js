@@ -94,12 +94,14 @@ function publishVersion(info, audience) {
   // Comments are still needed while the manager checks; once published, the rota is done.
   const forget = info.comments ? toggle(`Also delete the ${info.comments} availability comment${info.comments > 1 ? 's' : ''} now: they can mention health`
     + (forManager ? '' : ', and the rota is done'), !forManager) : null;
+  // Once published, each person is sent their schedule: offered straight away when e-mail is set up.
+  const mailAfter = !forManager && state.session.mailInfo?.configured ? toggle('Then e-mail everyone their schedule', true) : null;
   const dialog = openDialog({ changes: true,
     title: forManager ? `Give version ${next} to the manager to check?` : `Publish version ${next} for the residents?`,
     subtitle: forManager
       ? `Printouts will say “Version ${next} to check”. What you change afterwards is marked ●, so the manager only looks at what moved.`
       : `Printouts will say “Version ${next}”. This is the rota to print and put up; later adjustments are marked ● until the next version.`,
-    body: [h('p', {}, forManager ? 'Then print or send the documents below to the manager.' : 'Then print the documents below, and send each person their schedule.'), forget],
+    body: [h('p', {}, forManager ? 'Then print or send the documents below to the manager.' : 'Then print the documents below, and send each person their schedule.'), forget, mailAfter],
     actions: [h('span', { class: 'spacer' }),
       h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'),
       h('button', { class: 'btn primary', type: 'button', onclick: async () => {
@@ -111,6 +113,7 @@ function publishVersion(info, audience) {
           setMonth(month);  // its undo now includes this; versions reload
           dialog.close();
           changed(month.history, month.id, `Version ${next} ${AUDIENCE_WORDS[audience]}${forget?.input.checked ? ' · comments deleted' : ''}`);
+          if (mailAfter?.input.checked) openMailer();
         } catch (error) {
           formError(dialog.panel.querySelector('.modal-body'), errorText(error));
         }
@@ -270,13 +273,16 @@ export function mountPublish(container) {
       mailInfo?.configured ? h('section', { class: 'card mail-card' },
         h('div', { class: 'card-title' },
           h('div', {}, h('h2', {}, 'E-mail everyone their schedule'),
-            h('p', { class: 'muted' }, `From ${mailInfo.address}: one message per person, with their shifts and their calendar file. You give the list of addresses; none is kept.`)),
-          changes(h('button', { class: 'btn primary', type: 'button', onclick: openMailer }, icon('message'), 'Send by e-mail…'))))
+            h('p', { class: 'muted' }, `From ${mailInfo.address}: one message to each person with shifts, at the address kept with them (People), with their calendar file if you wish.`)),
+          changes(h('button', { class: 'btn primary', type: 'button', onclick: () => openMailer() }, icon('message'), 'E-mail everyone…'))))
         : h('p', { class: 'faint mail-off' }, ['Sending by e-mail from Rota Planner is not set up (optional). ', settingsLink('mail', 'Settings › Schedules by e-mail')]),
       h('section', { class: 'card schedules-card' },
         h('div', { class: 'card-title' },
           h('div', {}, h('h2', {}, mailInfo?.configured ? 'Or one person at a time' : 'Send each person their schedule'),
-            h('p', { class: 'muted' }, 'Type a few letters, Enter copies the text, paste it in your e-mail; then the next name. Also from the top bar (key S). ', settingsLink('message', 'Change the words')))),
+            h('p', { class: 'muted' }, mailInfo?.configured
+              ? 'Type a few letters: Enter copies the text for your own e-mail, “E-mail…” sends it from Rota Planner. Also from the top bar (key S). '
+              : 'Type a few letters, Enter copies the text, paste it in your e-mail; then the next name. Also from the top bar (key S). ',
+            settingsLink('message', 'Change the words')))),
         finder),
       h('div', { class: 'cards doc-cards' },
         docCard({ title: 'Personal rotas', doc: 'people',

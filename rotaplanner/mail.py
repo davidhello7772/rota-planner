@@ -17,11 +17,16 @@ test connection has worked. Until then nothing here ever connects anywhere.
   and kept like the app password; it never travels otherwise. With several computers set up it
   is worked out from the sync key (``Sync.mail_link``), so one script serves
   them all.
-- **Addresses** are kept with the people only when the coordinator chooses
-  (``emails.py``). The coordinator gives a list of names and addresses when
-  sending; each address is recognised by its fingerprint, else by the name,
-  and those ticked "Remember" are kept with their person. Who was e-mailed for
-  which version is recorded in the month (``Month.mailed``), never an address.
+- **Addresses** are the ones kept with the people (``Person.email``,
+  ``emails.py``): a message goes to everyone concerned who has one (``plan``),
+  or to one person (``App.mail_one``, where an address may also be typed). A
+  list of names and addresses (any table, the availability form's replies as
+  they are) adds addresses: each is recognised by its fingerprint, else by the
+  name (``preview``), and those the coordinator confirms are kept. Who was
+  e-mailed for which version is recorded in the month (``Month.mailed``),
+  never an address; ``status`` gives counts and names only.
+- **The calendar file** goes with each message unless the coordinator leaves
+  it out (an empty ``Outgoing.calendar``: neither way of sending attaches one).
 """
 
 from __future__ import annotations
@@ -104,12 +109,6 @@ class Entry:
 # --------------------------------------------------------------------------
 
 
-def mask(address: str) -> str:
-    """An address shown back for checking: "an•••@example.org"."""
-    local, _, domain = address.partition("@")
-    return f"{local[:2]}•••@{domain}"
-
-
 def read_list(text: str = "", file_bytes: bytes = b"", filename: str = "") -> List[Entry]:
     """Names and addresses from a pasted list, a CSV or an Excel file.
 
@@ -146,9 +145,8 @@ def read_list(text: str = "", file_bytes: bytes = b"", filename: str = "") -> Li
     return entries
 
 
-def preview(entries: List[Entry], people: List[Person], shifts: Dict[str, List[Any]], salt: bytes,
-            mailed: Dict[str, int], version: int) -> Json:
-    """Who each address is, and who there is to write to. No address leaves here unmasked."""
+def preview(entries: List[Entry], people: List[Person], salt: bytes) -> Json:
+    """Who each address of a list is, to keep it with them. Nothing changes here."""
     candidates = [p for p in people if not p.archived]
     by_id = {p.id: p for p in candidates}
     owners = emails.owners(candidates)
@@ -174,38 +172,26 @@ def preview(entries: List[Entry], people: List[Person], shifts: Dict[str, List[A
             if person_id and not duplicate and match == "name":
                 taken.add(person_id)
         person = by_id.get(person_id) if person_id else None
+        state = emails.status(person, value, owner)
         rows.append({
-            "row": entry.row, "name": entry.name, "address": mask(entry.address), "person_id": person_id,
-            "match": "duplicate" if duplicate else match, "suggestions": suggestions,
-            # Sent by default when the address is theirs, or the name is exactly theirs.
-            "send": match in ("recognised", "name") and not duplicate,
-            "email_status": emails.status(person, value, owner),
-            "remember": emails.remember_by_default(emails.status(person, value, owner), person),
+            "row": entry.row, "name": entry.name, "address": entry.address, "person_id": person_id,
+            "match": "duplicate" if duplicate else match, "suggestions": suggestions, "email_status": state,
+            # Kept by default: a first address of someone found by it or by their exact name, or
+            # theirs known so far by its fingerprint only. A different one is the coordinator's choice.
+            "keep": match in ("recognised", "name") and not duplicate and emails.remember_by_default(state, person),
         })
-    with_shifts = [p for p in candidates if shifts.get(p.id)]
-    return {
-        "rows": rows,
-        "people": [{
-            "id": p.id, "name": p.name, "shifts": len(shifts[p.id]),
-            "changed": any(s.changed for s in shifts[p.id]),
-            "new": mailed.get(p.id, -1) != version,
-        } for p in sorted(with_shifts, key=lambda p: p.name.lower())],
-        "everyone": [{"id": p.id, "name": p.name} for p in sorted(candidates, key=lambda p: p.name.lower())],
-        "version": version,
-    }
+    return {"rows": rows, "everyone": [{"id": p.id, "name": p.name} for p in sorted(candidates, key=lambda p: p.name.lower())]}
 
 
-def plan(person_ids: List[str], people: List[Person], shifts: Dict[str, List[Any]], mailed: Dict[str, int],
-         version: int, who: str) -> Json:
-    """Among the people chosen in the list, who gets a message; and who is concerned but
-    not in the list. The one place this is decided: the screen shows it, Send follows it."""
-    chosen = list(dict.fromkeys(person_ids))
-    known = {p.id: p for p in people if not p.archived}
-    send_to = [pid for pid in chosen if pid in known and wanted(who, shifts.get(pid, []), mailed.get(pid, -1), version)]
-    concerned = [p for p in known.values() if wanted(who, shifts.get(p.id, []), mailed.get(p.id, -1), version)]
-    missing = sorted((p.name for p in concerned if p.id not in set(chosen)), key=str.lower)
-    return {"send_to": send_to, "count": len(send_to), "missing": missing,
-            "no_shift": sum(1 for pid in chosen if pid in known and not shifts.get(pid))}
+def plan(people: List[Person], shifts: Dict[str, List[Any]], mailed: Dict[str, int], version: int, who: str) -> Json:
+    """Who gets a message: everyone concerned whose address is kept. Those concerned
+    without one are named, to add it or write to them by hand. The one place this is
+    decided: the screen shows it, Send follows it."""
+    concerned = sorted((p for p in people if not p.archived and wanted(who, shifts.get(p.id, []), mailed.get(p.id, -1), version)),
+                       key=lambda p: p.name.lower())
+    send_to = [p.id for p in concerned if p.email]
+    return {"send_to": send_to, "count": len(send_to), "concerned": len(concerned),
+            "without_address": [p.name for p in concerned if not p.email]}
 
 
 def wanted(who: str, person_shifts: List[Any], last_mailed: int, version: int) -> bool:

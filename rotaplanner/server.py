@@ -81,9 +81,9 @@ MONTH_ACTIONS = {
     "proposals/accept": "accept_proposals",
     "proposals/discard": "discard_proposals",
     "swap": "swap",
-    "mail/preview": "mail_preview",
     "mail/plan": "mail_plan",
     "mail/send": "mail_send",
+    "mail/one": "mail_one",
 }
 
 # Set-up actions: POST /api/<name>, body passed as is.
@@ -123,14 +123,18 @@ SETUP_ACTIONS = {
     "mail/save": "mail_save",
     "mail/remove": "mail_remove",
     "mail/stop": "mail_stop",
+    # People's addresses are shared data: never under /api/mail/ (this computer's own settings, PEN_FREE).
+    "people/emails/check": "check_email",
+    "people/emails/preview": "emails_preview",
+    "people/emails/save": "emails_save",
 }
 
 # Changes that do not need the pen (see sync.py: one computer edits at a time): looking
 # before deciding, this computer's own settings (e-mail account, saved files), and
 # synchronisation itself. Every other POST changes the shared data.
 PEN_FREE = re.compile(r"/api/(sync/[a-z-]+|mail/[a-z]+|update/[a-z]+|data/export|data/import/preview|people/import/preview"
-                      r"|settings/message/preview|tasks/times"
-                      r"|months/\d{4}-\d{2}/(availability/preview|mail/preview|mail/plan|export|exports/open))")
+                      r"|people/emails/(check|preview)|settings/message/preview|tasks/times"
+                      r"|months/\d{4}-\d{2}/(availability/preview|mail/plan|export|exports/open))")
 
 
 def is_loopback(address: str) -> bool:

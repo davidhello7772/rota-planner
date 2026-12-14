@@ -17,6 +17,7 @@ const DEFAULT_UI = {
   eventOwnOnly: false,    // Event view: only the event's own tasks
   collapsed: {},          // area id -> true
   helpSeen: {},           // screen -> true once its first-visit tip was dismissed
+  mailCalendar: true,     // e-mailed schedules carry the person's calendar file
 };
 
 function loadUi() {

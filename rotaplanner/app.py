@@ -1540,14 +1540,15 @@ class App:
         return {"saved": True, "name": f"{count} calendar files", "folder": str(calendars)}
 
     def personal(self, month_id: str, query: Dict[str, str]) -> Json:
-        """One person's message and calendar file, for the Publish screen."""
+        """One person's message, calendar file and address, for Publish and the e-mail window."""
         month = self.month(month_id)
         person = next((p for p in self.people if p.id == query.get("person")), None)
         if person is None:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Choose a person.")
         mine = personal.shifts_of(month, self.people, self.settings).get(person.id, [])
         return {
-            "name": person.name, "shifts": len(mine),
+            "name": person.name, "full": f"{person.first_name} {person.last_name}".strip() or person.name,
+            "shifts": len(mine), "email": person.email, "mailed": month.mailed.get(person.id, -1) == self._mail_version(month),
             "message": self._message(month, person, mine),
             "calendar_name": f"{_safe_filename(person.name)} - rota {month.title()}.ics",
             "calendar": personal.calendar(month, person, mine, self.settings.centre_name),
@@ -1562,10 +1563,13 @@ class App:
         month = self.month(month_id)
         shifts = personal.shifts_of(month, self.people, self.settings)
         people = [p for p in self.people if not p.archived and (p.active or shifts.get(p.id))]
+        version = self._mail_version(month)
         return {"people": [{
             "id": p.id, "name": p.name, "full": f"{p.first_name} {p.last_name}".strip() or p.name,
             "shifts": len(shifts.get(p.id, [])), "hours": round(sum(s.hours for s in shifts.get(p.id, [])), 2),
             "message": self._message(month, p, shifts.get(p.id, [])),
+            # Whether an address is kept, and whether this version was e-mailed to them (never the address).
+            "has_email": bool(p.email), "mailed": month.mailed.get(p.id, -1) == version,
         } for p in sorted(people, key=lambda p: p.name.lower())]}
 
     # -- e-mailing the schedules (optional, mail.py) -------------------------------
@@ -1619,78 +1623,128 @@ class App:
         reference = versions.reference(month)
         return reference.number if reference else 0
 
-    def mail_preview(self, month_id: str, body: Json) -> Json:
-        """Who each address of the list is, and who there is to write to. Nothing is sent."""
+    def _mail_ready(self) -> None:
         if not self.mail.configured:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Sending by e-mail is not set up (Settings › Schedules by e-mail).")
+
+    def mail_plan(self, month_id: str, body: Json) -> Json:
+        """Who would get a message (everyone concerned with an address kept), who has
+        no address, and where the rota stands. No address goes to the screen."""
         month = self.month(month_id)
+        who = body.get("who") if body.get("who") in mail.WHO else "all"
         shifts = personal.shifts_of(month, self.people, self.settings)
-        result = mail.preview(self._mail_list(body), self.people, shifts, self.store.email_salt(),
-                              month.mailed, self._mail_version(month))
+        result = mail.plan(self.people, shifts, month.mailed, self._mail_version(month), who)
         result["phase"] = versions.phase(month, self.people, self.settings)
         return result
 
-    def _mail_rows(self, body: Json) -> List[Json]:
-        """The rows confirmed on the screen ({row, person_id, remember}), first one per person."""
-        rows, seen = [], set()
-        for row in list(body.get("rows") or [])[:mail.MAX_ROWS]:
-            if isinstance(row, dict) and isinstance(row.get("row"), int) and row.get("person_id") and row["person_id"] not in seen:
-                seen.add(row["person_id"])
-                rows.append(row)
-        return rows
+    def _outgoing(self, month: Month, person: Any, address: str, shifts: List[Any], calendar: bool) -> mail.Outgoing:
+        """One person's message: their shifts, and their calendar file when asked for (and they have shifts)."""
+        return mail.Outgoing(
+            person_id=person.id, name=f"{person.first_name} {person.last_name}".strip() or person.name,
+            address=address, subject=personal.subject_text(self.settings.message_subject, month.title()),
+            text=self._message(month, person, shifts),
+            calendar_name=f"{_safe_filename(person.name)} - rota {month.title()}.ics",
+            calendar=personal.calendar(month, person, shifts, self.settings.centre_name) if calendar and shifts else "")
 
-    def mail_plan(self, month_id: str, body: Json) -> Json:
-        """For the people chosen in the list: how many messages, and who is missing. No address needed."""
-        month = self.month(month_id)
-        who = body.get("who") if body.get("who") in mail.WHO else "all"
-        shifts = personal.shifts_of(month, self.people, self.settings)
-        return mail.plan([str(r["person_id"]) for r in self._mail_rows(body)], self.people, shifts, month.mailed,
-                         self._mail_version(month), who)
-
-    def mail_send(self, month_id: str, body: Json) -> Json:
-        """Start sending to the people confirmed on the screen. Addresses are read
-        again from the list, used for the sending only, and never saved."""
-        if not self.mail.configured:
-            raise ApiError(HTTPStatus.BAD_REQUEST, "Sending by e-mail is not set up (Settings › Schedules by e-mail).")
-        who = body.get("who") if body.get("who") in mail.WHO else "all"
-        month = self.month(month_id)
-        version = self._mail_version(month)
-        entries = {entry.row: entry for entry in self._mail_list(body)}
-        shifts = personal.shifts_of(month, self.people, self.settings)
-        by_id = {p.id: p for p in self.people if not p.archived}
-        rows = [row for row in self._mail_rows(body) if row["row"] in entries and row["person_id"] in by_id]
-        send_to = set(mail.plan([row["person_id"] for row in rows], self.people, shifts, month.mailed, version, who)["send_to"])
-        subject = personal.subject_text(self.settings.message_subject, month.title())
-        outgoing = []
-        for row in rows:
-            person, entry = by_id[row["person_id"]], entries[row["row"]]
-            if person.id not in send_to:
-                continue
-            mine = shifts.get(person.id, [])
-            outgoing.append(mail.Outgoing(
-                person_id=person.id, name=f"{person.first_name} {person.last_name}".strip() or person.name,
-                address=entry.address, subject=subject, text=self._message(month, person, mine),
-                calendar_name=f"{_safe_filename(person.name)} - rota {month.title()}.ics",
-                calendar=personal.calendar(month, person, mine, self.settings.centre_name)))
-
+    def _record_mailed(self, month_id: str, version: int) -> Callable[[str], None]:
         def record(person_id: str) -> None:
             """This person was reached, for this version (no address). Saved at once; not an undo step."""
             with self.lock:
                 current = self.month(month_id)
                 current.mailed[person_id] = version
                 self.store.save_month(current)
+        return record
 
+    def _start_sending(self, outgoing: List[mail.Outgoing], record: Callable[[str], None]) -> Json:
         try:
             self.mail.send(outgoing, record)
         except mail.MailError as error:
             raise ApiError(HTTPStatus.BAD_REQUEST, str(error)) from None
-        # Only now that the sending has started: remember the addresses the coordinator ticked.
+        return self.mail.status()
+
+    def mail_send(self, month_id: str, body: Json) -> Json:
+        """Start sending to everyone the plan names, at the addresses kept with them.
+        ``calendar``: their calendar file with each message (yes unless said otherwise)."""
+        self._mail_ready()
+        who = body.get("who") if body.get("who") in mail.WHO else "all"
+        calendar = body.get("calendar") is not False
+        month = self.month(month_id)
+        version = self._mail_version(month)
+        shifts = personal.shifts_of(month, self.people, self.settings)
+        by_id = {p.id: p for p in self.people}
+        send_to = mail.plan(self.people, shifts, month.mailed, version, who)["send_to"]
+        outgoing = [self._outgoing(month, by_id[pid], by_id[pid].email, shifts.get(pid, []), calendar) for pid in send_to]
+        return self._start_sending(outgoing, self._record_mailed(month_id, version))
+
+    def mail_one(self, month_id: str, body: Json) -> Json:
+        """Start sending one person their schedule: at the address given (``keep``: kept
+        with them from now on), else at the one kept. Someone without a shift may be
+        written to: the message says so, with no calendar file."""
+        self._mail_ready()
+        month = self.month(month_id)
+        person = next((p for p in self.people if p.id == body.get("person_id") and not p.archived), None)
+        if person is None:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Choose a person.")
+        given = str(body.get("address") or "").strip()
+        if "address" in body and not given:  # the field emptied: never the address kept behind its back
+            raise ApiError(HTTPStatus.BAD_REQUEST, f"Type the address of {person.name}.")
+        address = emails.normalise(given) if given else person.email
+        if given and not address:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "This e-mail address does not look right.")
+        if not address:
+            raise ApiError(HTTPStatus.BAD_REQUEST, f"No e-mail address is known for {person.name}: type it.")
+        version = self._mail_version(month)
+        mine = personal.shifts_of(month, self.people, self.settings).get(person.id, [])
+        outgoing = [self._outgoing(month, person, address, mine, body.get("calendar") is not False)]
+        mailed = self._record_mailed(month_id, version)
+        keep = bool(body.get("keep")) and address != person.email
+
+        def record(person_id: str) -> None:
+            """Reached: recorded, and the address typed kept if asked (only once it was sent)."""
+            mailed(person_id)
+            if keep:
+                with self.lock:
+                    if emails.remember(self.people, person_id, address, self.store.email_salt()):
+                        self.store.save_people(self.people)
+
+        status = self._start_sending(outgoing, record)
+        return {**status, "to": address, "keep": keep}
+
+    def check_email(self, body: Json) -> Json:
+        """What an address typed for someone is: theirs, new, different from theirs, or
+        someone else's; and whether to keep it by default. Nothing changes."""
+        person = next((p for p in self.people if p.id == body.get("person_id")), None)
+        address = emails.normalise(str(body.get("address") or ""))
+        if person is None or not address:
+            return {"state": "invalid", "keep": False, "owner": None}
+        value = emails.fingerprint(address, self.store.existing_email_salt() or bytes(16))
+        owner = emails.owners(self.people).get(value)
+        state = emails.status(person, value, owner)
+        names = {p.id: f"{p.first_name} {p.last_name}".strip() or p.name for p in self.people}
+        return {"state": state, "keep": emails.remember_by_default(state, person),
+                "owner": names.get(owner) if state == "other" else None}
+
+    def emails_preview(self, body: Json) -> Json:
+        """Who each address of a list is, to keep it with them. Nothing changes."""
+        return mail.preview(self._mail_list(body), self.people, self.store.existing_email_salt() or bytes(16))
+
+    def emails_save(self, body: Json) -> Json:
+        """Keep the addresses of the rows confirmed on the screen ({row, person_id}),
+        read again from the list given."""
+        entries = {entry.row: entry for entry in self._mail_list(body)}
+        known = {p.id for p in self.people if not p.archived}
         salt = self.store.email_salt()
-        remembered = sum(emails.remember(self.people, row["person_id"], entries[row["row"]].address, salt)
-                         for row in rows if row.get("remember"))
-        if remembered:
-            self.store.save_people(self.people)
-        return {**self.mail.status(), "remembered": remembered}
+        kept, seen = 0, set()
+        for row in list(body.get("rows") or [])[:mail.MAX_ROWS]:
+            if not isinstance(row, dict) or row.get("row") not in entries or row.get("person_id") not in known:
+                continue
+            if row["person_id"] in seen:  # one address per person: the first one confirmed
+                continue
+            seen.add(row["person_id"])
+            kept += emails.remember(self.people, row["person_id"], entries[row["row"]].address, salt)
+        result = self._save_setup(people=True) if kept else self.setup()
+        result["kept"] = kept
+        return result
 
     # -- versions --------------------------------------------------------------
 

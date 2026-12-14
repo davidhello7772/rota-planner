@@ -137,14 +137,18 @@ def addresses_in(document: Dict[str, Any]) -> Set[str]:
     return found
 
 
-def scrub(document: Dict[str, Any], gone: Set[str]) -> bool:
+def scrub(document: Dict[str, Any], gone: Set[str], known: Optional[Dict[str, Set[str]]] = None) -> bool:
     """Take the addresses ``gone``, and their fingerprints, out of a ``people.json``
-    document (a backup of it). Returns whether anything changed."""
+    document (a backup of it). ``known`` keeps the fingerprints worked out, by salt,
+    for the next document. Returns whether anything changed."""
     salt = document.get("email_salt")
-    try:
-        prints = {fingerprint(a, bytes.fromhex(salt)) for a in gone} if isinstance(salt, str) and len(salt) == 32 else set()
-    except ValueError:
-        prints = set()
+    known = {} if known is None else known
+    if isinstance(salt, str) and salt not in known:
+        try:
+            known[salt] = {fingerprint(a, bytes.fromhex(salt)) for a in gone} if len(salt) == 32 else set()
+        except ValueError:
+            known[salt] = set()
+    prints = known.get(salt, set()) if isinstance(salt, str) else set()
     changed = False
     for item in document.get("people") or []:
         if not isinstance(item, dict):

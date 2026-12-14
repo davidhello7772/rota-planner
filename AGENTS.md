@@ -365,6 +365,9 @@ cost a bug report.
   data passes `server._pen` first (`PEN_FREE` lists the exceptions): a new
   route that changes data needs nothing; one that only looks, or only
   changes this computer's own settings, must be added to `PEN_FREE`.
+  Everything under `/api/mail/` is pen-free (this computer's own sending
+  account): a route that changes the people or a month (an address kept,
+  `Month.mailed`) goes elsewhere (`people/emails/save`, `months/…/mail/one`).
 - **`install-rota-planner.sh` installs and updates** (git clone/fetch from
   GitHub: over https when the repository is public, else with a read-only
   deploy key and GitHub's pinned host key). The program can also update itself

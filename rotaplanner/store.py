@@ -207,6 +207,12 @@ class Store:
         salt = self._read(self.root / "people.json", default={}).get("email_salt")
         return salt if isinstance(salt, str) and len(salt) == 32 else None
 
+    def existing_email_salt(self) -> bytes:
+        """The salt if there is one yet, else b"" (nothing written: for screens that only look;
+        without a salt no fingerprint can be known)."""
+        salt = self._stored_salt()
+        return bytes.fromhex(salt) if salt else b""
+
     def email_salt(self) -> bytes:
         """The salt of the e-mail fingerprints (``emails.py``), kept with the people.
 
@@ -299,8 +305,9 @@ class Store:
         """Take these addresses out of the earlier copies of ``people.json`` (``backups/``)
         and of the copies kept before an import, a sync or an update. Returns how many
         files were rewritten."""
-        return (self.scrub_backups("people", lambda document: emails.scrub(document, gone))
-                + self.rewrite_safety_copies(lambda name, document: name == PEOPLE_FILE and emails.scrub(document, gone)))
+        prints: Dict[str, Set[str]] = {}  # by salt: each fingerprint worked out once
+        return (self.scrub_backups("people", lambda document: emails.scrub(document, gone, prints))
+                + self.rewrite_safety_copies(lambda name, document: name == PEOPLE_FILE and emails.scrub(document, gone, prints)))
 
     def rewrite_safety_copies(self, scrub: Callable[[str, Dict[str, Any]], bool]) -> int:
         """Apply ``scrub(name, document)`` to each JSON document of the copies kept before

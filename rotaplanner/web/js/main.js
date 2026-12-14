@@ -10,6 +10,7 @@ import { openHelp, renderCoach } from './help.js';
 import { openHistory } from './history.js';
 import { pageFor } from './pages.js';
 import { openSchedules } from './schedules.js';
+import { loadMailInfo } from './mailer.js';
 import { mountSync } from './sync.js';
 import { welcomeScreen } from './syncsetup.js';
 import { announceUpdate } from './updates.js';
@@ -315,6 +316,7 @@ async function start() {
   state.route = routeFromHash();
   try {
     state.boot = await api.get('/api/bootstrap');
+    loadMailInfo();  // is e-mail set up? The Build panel and the S window offer "E-mail…" then
     mountSync(document.getElementById('sync-pill'), document.getElementById('sync-banner'));
     announceUpdate();
     if (state.boot.current) await loadMonth(state.boot.current);

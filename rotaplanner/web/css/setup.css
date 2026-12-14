@@ -286,6 +286,7 @@ a.tile:hover { border-color: var(--line-strong); }
 .field { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .field-label { font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
 .field-hint { font-size: var(--fs-xs); color: var(--text-3); margin: 0; }
+.field-hint.warn-text { color: var(--warn); }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .form-grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-row { display: flex; gap: var(--space-4); flex-wrap: wrap; }
@@ -430,6 +431,9 @@ a.tile:hover { border-color: var(--line-strong); }
 .finder-item.active { background: var(--accent-weak); box-shadow: inset 3px 0 0 var(--accent); }
 .finder-item.active .finder-name { font-weight: 600; }
 .finder-item.none .finder-name { color: var(--text-3); }
+.finder-item .finder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finder-mailed { display: inline-flex; color: var(--ok); }
+.finder-mailed svg { width: 0.9rem; height: 0.9rem; }
 .finder-more { padding: var(--space-1) var(--space-3); font-size: var(--fs-xs); }
 .finder-preview { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .finder-preview-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
@@ -563,7 +567,8 @@ a.tile:hover { border-color: var(--line-strong); }
 .mail-off { margin: 0; }
 .mailer { display: flex; flex-direction: column; gap: var(--space-3); }
 .mailer p { margin: 0; }
-.mailer .segmented { align-self: flex-start; }
+.mailer .segmented { align-self: flex-start; flex-wrap: wrap; max-width: 100%; }
+.mailer .toggle { align-self: flex-start; }
 .mailer-actions { flex: 1; display: flex; align-items: center; gap: var(--space-2); }
 .mailer-summary { display: flex; flex-direction: column; gap: var(--space-1); }
 .progress { height: 0.6rem; border-radius: 999px; background: var(--chip); overflow: hidden; }

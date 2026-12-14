@@ -1,13 +1,14 @@
 // Optional: e-mailing each person their schedule (mail.py decides everything;
-// this shows it). The line and set-up window for Settings, and the send window for Publish.
-// The list of addresses is only held while the window is open, and is sent to
-// the program on this computer only.
+// this shows it). The line and set-up window for Settings; the window that writes to
+// everyone (Publish, the S window, after publishing) and the one that writes to one
+// person (the finder, the Build panel). Addresses are those kept with the people
+// (People screen); a list given here adds some, sent to the program on this computer only.
 import { api, monthPath } from './api.js';
-import { badge, explain, field, formError, openDialog, readFileBase64, segmented, statusLine, textInput } from './components.js';
+import { badge, explain, field, formError, openDialog, readFileBase64, segmented, statusLine, textInput, toggle } from './components.js';
 import { fill, h } from './dom.js';
 import { icon } from './icons.js';
-import { errorText } from './setup.js';
-import { setSession, state } from './state.js';
+import { errorText, loadSetup, saveSetup } from './setup.js';
+import { setSession, setUi, state } from './state.js';
 import { toast } from './ui.js';
 import { needPen } from './actions.js';
 import { notVerified, scriptSteps, whyAnyone } from './googlescript.js';
@@ -149,7 +150,7 @@ export function mailLine() {
         sendTest.disabled = false;
       } }, 'Send a test');
       fill(box, statusLine({ iconName: 'message', title: 'Sending from Rota Planner', state: ['On', 'ok'],
-        text: `Sends from ${info.address}. In Publish › For each person, “Send by e-mail…” writes to everyone at once, each with their calendar file.`,
+        text: `Sends from ${info.address}. “E-mail…” beside a person’s schedule writes to them (Publish, the S window, Build); “E-mail everyone…” to all who have shifts. Their calendar file goes with it unless you untick it.`,
         actions: [sendTest, change('Change…')] }));
     } else if (info.has_password) {
       fill(box, statusLine({ iconName: 'message', title: 'Sending from Rota Planner', state: ['Not working', 'warn'],
@@ -158,7 +159,7 @@ export function mailLine() {
         actions: [change('Fix…')] }));
     } else {
       fill(box, statusLine({ iconName: 'message', title: 'Sending from Rota Planner', state: ['Off'],
-        text: 'Optional. Today you copy each message into your own e-mail. With a Google account, Rota Planner can send them all at once, each with the person’s calendar file.',
+        text: 'Optional. Today you copy each message into your own e-mail. With a Google account, Rota Planner can send them itself, to one person or to everyone, with their calendar file if you wish.',
         actions: [change('Set up…')] }));
     }
   };
@@ -166,11 +167,169 @@ export function mailLine() {
   return box;
 }
 
-// ---- Publish › E-mail everyone their schedule ------------------------------------
+// ---- Sending: shared pieces ---------------------------------------------------------
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "Attach the calendar file": remembered on this computer, on unless unticked once. */
+const calendarToggle = (label) => toggle(label, state.ui.mailCalendar !== false, (e) => setUi({ mailCalendar: e.target.checked }));
+const withCalendar = () => state.ui.mailCalendar !== false;
+
+/** What the printouts say while the rota is not published: what is sent may still change. */
+function phaseNotice(phase) {
+  if (!phase || phase.published) return null;
+  return h('div', { class: 'notice warn' }, icon('alert'),
+    h('span', {}, `The rota is not published yet (printouts say “${phase.print_says}”): what people receive may still change.`));
+}
+
+/** Ask the program how the sending goes until it is done; returns how to stop asking. */
+function watchSending(draw) {
+  let timer = 0;
+  let stopped = false;
+  const tick = async () => {
+    try {
+      const status = await api.get('/api/mail/status');
+      if (stopped) return;
+      draw(status);
+      if (status.done) return;
+    } catch { /* the next tick tries again */ }
+    if (!stopped) timer = setTimeout(tick, 700);
+  };
+  timer = setTimeout(tick, 400);
+  return () => { stopped = true; clearTimeout(timer); };
+}
+
+/** After a sending: the finder's "E-mailed" marks are asked for again. */
+const afterSending = () => setSession({ schedules: null });
+
+// ---- One person ---------------------------------------------------------------------
+
+const ONE_WORDS = {
+  invalid: ['This does not look like an e-mail address yet.', false, ''],
+  new: ['A new address.', true, 'Keep it for next time'],
+  recognised: ['Their address (recognised from their replies).', true, 'Keep it with them'],
+  changed: ['Different from the address kept for them.', true, 'Keep this one instead'],
+};
+
+/** E-mail one person their schedule: at the address kept, or one typed now (kept if wished). */
+export async function openMailOne(personId) {
+  const month = state.month;
+  if (!month) return;
+  let data;
+  try {
+    data = await api.get(monthPath(month.id, `/personal?person=${encodeURIComponent(personId)}`));
+  } catch (error) {
+    toast(errorText(error), { tone: 'bad' });
+    return;
+  }
+  const address = textInput(data.email, { type: 'email', autocomplete: 'off', spellcheck: false, placeholder: 'name@example.org' });
+  const said = h('p', { class: 'field-hint', 'aria-live': 'polite' });
+  const keep = toggle('Keep it for next time', false);
+  const result = h('div', { class: 'form-part', role: 'status' });
+  const send = h('button', { class: 'btn primary', type: 'button' }, icon('message'), 'Send');
+  const typed = () => address.value.trim();
+  const showKeep = (shown, label = '', on = false) => {
+    keep.hidden = !shown;
+    keep.lastChild.textContent = label;
+    keep.input.checked = on;
+  };
+
+  // What the address typed is (theirs, new, another one, someone else's) comes from the program.
+  let asked = 0;
+  let timer = 0;
+  const describe = async () => {
+    const mine = (asked += 1);
+    const text = typed();
+    said.classList.remove('warn-text');
+    send.disabled = !text;  // an empty field never sends to the address kept behind it
+    if (!text) {
+      said.textContent = data.email ? `Type the address of ${data.full}.` : `No address is kept for ${data.full}: type it.`;
+      showKeep(false);
+      return;
+    }
+    if (data.email && text.toLowerCase() === data.email) {
+      said.textContent = 'Their address, kept with them (People).';
+      showKeep(false);
+      return;
+    }
+    let answer;
+    try {
+      answer = await api.post('/api/people/emails/check', { person_id: personId, address: text });
+    } catch {
+      return;
+    }
+    if (mine !== asked) return;
+    if (answer.state === 'other') {
+      said.textContent = `This is the address kept for ${answer.owner}.`;
+      said.classList.add('warn-text');
+      showKeep(true, `Keep it for ${data.full} instead`, false);
+      return;
+    }
+    const [words, shown, label] = ONE_WORDS[answer.state] || ONE_WORDS.invalid;
+    said.textContent = words;
+    if (answer.state === 'changed') said.classList.add('warn-text');
+    showKeep(shown && !(answer.state === 'recognised' && !answer.keep), label, answer.keep);
+  };
+  address.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(describe, 300); });
+  address.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); send.click(); } });
+
+  let stop = null;
+  const dialog = openDialog({
+    title: `E-mail ${data.full}’s schedule`, changes: true,
+    subtitle: `${month.title} · from ${state.session.mailInfo?.address || 'the account set up in Settings'}`,
+    body: [
+      phaseNotice(month.phase),
+      data.mailed ? h('p', { class: 'muted' }, 'Already e-mailed this version: sending again is fine.') : null,
+      field('To', address), said, keep,
+      data.shifts ? calendarToggle('Attach their calendar file')
+        : h('p', { class: 'faint' }, 'No shift this month: the message says so, with no calendar file.'),
+      h('details', { class: 'explain' }, h('summary', {}, 'The message'), h('pre', { class: 'finder-text' }, data.message)),
+      result],
+    actions: [h('span', { class: 'spacer' }), h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'), send],
+    onClose: () => { clearTimeout(timer); stop?.(); },
+  });
+  describe();
+  address.focus();
+  address.select();
+
+  send.onclick = async () => {
+    send.disabled = true;
+    fill(result, h('p', { class: 'muted' }, state.session.mailInfo?.method === 'script'
+      ? 'Sending through your Google script… (up to half a minute the first time)' : 'Sending…'));
+    try {
+      needPen();  // another computer edits: say so, send nothing
+      const started = await api.post(monthPath(month.id, '/mail/one'), {
+        person_id: personId, address: typed(), keep: !keep.hidden && keep.input.checked,
+        calendar: Boolean(data.shifts) && withCalendar() });
+      stop = watchSending((status) => {
+        if (!status.done) return;
+        afterSending();
+        if (status.sent) {
+          if (started.keep) loadSetup().catch(() => {});  // kept once sent: the People screen shows it
+          dialog.close();
+          toast(`${data.full}’s schedule was sent to ${started.to}${started.keep ? ' (address kept)' : ''}`);
+        } else {
+          send.disabled = false;
+          fill(result);
+          formError(result, status.problem || status.failed[0]?.reason || 'The message was not sent.');
+        }
+      });
+    } catch (error) {
+      send.disabled = false;
+      fill(result);
+      formError(result, errorText(error));
+    }
+  };
+}
+
+// ---- Everyone -----------------------------------------------------------------------
 
 const MATCH_WORDS = {
   recognised: ['Recognised', 'ok'], name: ['By name', 'ok'], check: ['Check', 'warn'],
   unknown: ['Not found', 'bad'], duplicate: ['Twice', ''],
+};
+const STATUS_WORDS = {
+  recognised: 'Same as kept', new: 'New', changed: 'Different from the one kept', other: 'Kept for someone else',
 };
 const WHO = [
   { value: 'all', label: 'Everyone with shifts' },
@@ -178,151 +337,197 @@ const WHO = [
   { value: 'new', label: 'Only those not e-mailed yet' },
 ];
 
-export function openMailer() {
+/** E-mail everyone concerned their schedule, at the addresses kept with them. */
+export function openMailer({ who: firstWho = 'all' } = {}) {
   const month = state.month;
+  if (!month) return;
+  let who = WHO.some((w) => w.value === firstWho) ? firstWho : 'all';
   const body = h('div', { class: 'mailer' });
   const actions = h('div', { class: 'mailer-actions' });
-  let timer = 0;
+  let stop = null;
   let sending = false;
   const dialog = openDialog({
     title: `E-mail the schedules of ${month.title}`, wide: true,
-    subtitle: 'One message per person, with their calendar file. Nothing is sent before the last step.',
+    subtitle: 'One message per person, with their shifts. Nothing is sent before the last step.',
     body: [body], actions: [actions],
-    onClose: () => { clearInterval(timer); if (sending) toast('The sending goes on; see Publish for the result.'); },
+    onClose: () => { stop?.(); if (sending) toast('The sending goes on: Rota Planner finishes it by itself.'); },
   });
   const buttons = (...items) => fill(actions, h('span', { class: 'spacer' }), ...items);
-  const cancel = () => h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Close');
+  const closeButton = () => h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Close');
 
-  // Step 1: the list of names and addresses
-  const text = h('textarea', { class: 'input textarea', rows: 7,
-    placeholder: 'Paste names and addresses: a table copied from a sheet (the availability form’s replies work as they are),\nor one per line, such as: Ana Berg <ana@example.org>' });
-  const file = h('input', { type: 'file', accept: '.csv,.tsv,.txt,.xlsx', class: 'file' });
-  let list = null;  // what was given, sent again with the last step
-
-  const stepList = () => {
-    fill(body,
-      h('p', { class: 'muted' }, 'Rota Planner keeps no address. Give the list now: each address is recognised by its fingerprint, used to send, then forgotten.'),
-      field('Names and addresses', text), field('Or a file (CSV or Excel)', file));
-    buttons(cancel(), h('button', { class: 'btn primary', type: 'button', onclick: check }, 'Check the list'));
-  };
-
-  const check = async () => {
-    list = { text: text.value };
-    if (file.files[0]) {
-      list.file = await readFileBase64(file.files[0]);
-      list.filename = file.files[0].name;
-    }
-    try {
-      stepCheck(await api.post(monthPath(month.id, '/mail/preview'), list));
-    } catch (error) {
-      formError(body, errorText(error));
-    }
-  };
-
-  // Step 2: who each address is, and who to write to
-  const stepCheck = (preview, kept = null) => {
-    const rows = kept || preview.rows.map((row) => ({ ...row }));  // coming back keeps what was chosen
-    let who = 'all';
-    const summary = h('div', { class: 'mailer-summary' });
-    const go = h('button', { class: 'btn primary', type: 'button' });
-
-    const picked = () => rows.filter((r) => r.send && r.person_id).map((r) => ({ row: r.row, person_id: r.person_id, remember: Boolean(r.remember) }));
-    // How many messages and who is missing are worked out by the program, for what is ticked now.
+  // Step 1: who to write to, the calendar file, and how many messages that makes
+  const stepWho = () => {
+    const summary = h('div', { class: 'mailer-summary', role: 'status' }, h('p', { class: 'muted' }, 'Counting…'));
+    const go = h('button', { class: 'btn primary', type: 'button', disabled: true }, 'Next');
     let asked = 0;
     const refresh = async () => {
       const mine = (asked += 1);
       go.disabled = true;
       let plan;
       try {
-        plan = await api.post(monthPath(month.id, '/mail/plan'), { rows: picked(), who });
+        plan = await api.post(monthPath(month.id, '/mail/plan'), { who });
       } catch (error) {
         if (mine === asked) fill(summary, h('p', { class: 'form-error' }, errorText(error)));
         return;
       }
       if (mine !== asked) return;  // a newer choice is being worked out
+      const missing = plan.without_address;
       fill(summary,
-        h('p', {}, h('strong', {}, `${plan.count} message${plan.count === 1 ? '' : 's'} to send`),
-          plan.no_shift ? h('span', { class: 'muted' }, ` · ${plan.no_shift} in the list have no shift this month`) : null),
-        plan.missing.length ? h('p', { class: 'warn-text' }, `Not in the list (${plan.missing.length}): ${plan.missing.slice(0, 30).join(', ')}${plan.missing.length > 30 ? '…' : ''}. `
-          + 'Add them to the list, or send theirs by hand.') : h('p', { class: 'ok-text' }, 'Everyone concerned is in the list.'));
-      go.textContent = `Next: send ${plan.count} message${plan.count === 1 ? '' : 's'}`;
+        h('p', {}, h('strong', {}, `${plural(plan.count, 'message')} to send`)),
+        missing.length ? h('div', { class: 'notice warn' }, icon('alert'), h('span', {},
+          `No address for ${missing.length}, who get no message: ${missing.slice(0, 30).join(', ')}${missing.length > 30 ? ', …' : ''}`,
+          h('br'), 'Add their addresses, or send theirs by hand.'))
+          : h('p', { class: plan.concerned ? 'ok-text' : 'muted' }, plan.concerned ? 'Everyone concerned has an address.' : 'Nobody to write to with this choice.'),
+        h('div', { class: 'card-actions' }, h('button', { class: 'btn', type: 'button', onclick: stepList }, 'Add addresses from a list…')));
+      go.textContent = plan.count ? `Next: send ${plural(plan.count, 'message')}` : 'Next';
       go.disabled = !plan.count;
-      go.onclick = () => stepConfirm(preview, rows, who, plan.count);
+      go.onclick = () => stepConfirm(plan);
+    };
+    fill(body,
+      h('h3', { class: 'form-section' }, 'Who to write to'),
+      segmented(WHO, who, { label: 'Who to write to', onchange: (value) => { who = value; refresh(); } }),
+      calendarToggle('Attach each person’s calendar file'),
+      summary);
+    buttons(closeButton(), go);
+    refresh();
+  };
+
+  // Adding addresses: a list of names and addresses, checked, then kept with the people confirmed
+  const text = h('textarea', { class: 'input textarea', rows: 7,
+    placeholder: 'Paste names and addresses: a table copied from a sheet (the availability form’s replies work as they are),\nor one per line, such as: Ana Berg <ana@example.org>' });
+  const file = h('input', { type: 'file', accept: '.csv,.tsv,.txt,.xlsx', class: 'file' });
+  let list = null;  // what was given, sent again to keep the addresses
+
+  const stepList = () => {
+    fill(body,
+      h('p', { class: 'muted' }, 'Each address is recognised, or found by the name. You see them all, and only those you confirm are kept with the person (People screen), to send them their schedule.'),
+      field('Names and addresses', text), field('Or a file (CSV or Excel)', file));
+    buttons(h('button', { class: 'btn', type: 'button', onclick: stepWho }, 'Back'),
+      h('button', { class: 'btn primary', type: 'button', onclick: checkList }, 'Check the list'));
+  };
+
+  const checkList = async () => {
+    list = { text: text.value };
+    if (file.files[0]) {
+      list.file = await readFileBase64(file.files[0]);
+      list.filename = file.files[0].name;
+    }
+    try {
+      stepMatch(await api.post('/api/people/emails/preview', list));
+    } catch (error) {
+      formError(body, errorText(error));
+    }
+  };
+
+  const stepMatch = (preview) => {
+    const rows = preview.rows.map((row) => ({ ...row }));
+    const everyone = new Map(preview.everyone.map((p) => [p.id, p]));
+    const go = h('button', { class: 'btn primary', type: 'button' });
+    const count = () => {
+      const n = rows.filter((r) => r.keep && r.person_id).length;
+      go.textContent = n ? `Keep ${plural(n, 'address', 'addresses')}` : 'Keep';
+      go.disabled = !n;
+    };
+    const statusText = (row) => (row.email_status ? STATUS_WORDS[row.email_status] : '—');
+    const showStatus = (row, cell) => {
+      cell.textContent = statusText(row);
+      cell.className = row.email_status === 'changed' || row.email_status === 'other' ? 'warn-text' : 'muted';
     };
 
-    const personSelect = (row, cell, keep) => h('select', { class: 'select', 'aria-label': `Person for ${row.name || row.address}`,
-      onchange: (e) => {
-        row.person_id = e.target.value || null;
-        row.send = Boolean(row.person_id);
-        row.remember = false;  // a person chosen by hand: remembering the address is a choice to make
-        cell.checked = row.send;
-        keep.checked = false;
-        refresh();
+    // A person chosen by hand: what the address is for them, and whether to keep it, come from the program.
+    const personSelect = (row, tick, nowCell) => h('select', { class: 'select', 'aria-label': `Person for ${row.name || row.address}`,
+      onchange: async (e) => {
+        const chosen = e.target.value || null;
+        row.person_id = chosen;
+        row.email_status = '';
+        row.keep = false;
+        tick.checked = false;
+        showStatus(row, nowCell);
+        count();
+        if (!chosen) return;
+        try {
+          const answer = await api.post('/api/people/emails/check', { person_id: chosen, address: row.address });
+          if (row.person_id !== chosen) return;  // chosen again meanwhile
+          row.email_status = answer.state === 'invalid' ? '' : answer.state;
+          row.keep = answer.keep;
+          tick.checked = row.keep;
+          showStatus(row, nowCell);
+          count();
+        } catch { /* left unticked */ }
       } },
     h('option', { value: '' }, '— nobody —'),
     row.suggestions.length ? h('optgroup', { label: 'Suggested' }, row.suggestions.map((id) => h('option', { value: id, selected: id === row.person_id },
-      preview.everyone.find((p) => p.id === id)?.name || id))) : null,
+      everyone.get(id)?.name || id))) : null,
     h('optgroup', { label: 'Everyone' }, preview.everyone.map((p) => h('option', { value: p.id, selected: !row.suggestions.length && p.id === row.person_id }, p.name))));
 
-    const counts = { recognised: 0, name: 0, check: 0, unknown: 0, duplicate: 0 };
-    rows.forEach((r) => { counts[r.match] += 1; });
-    const attention = rows.filter((r) => r.match !== 'recognised');
-    const table = (list_) => h('div', { class: 'table-scroll' }, h('table', { class: 'table compact' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Send'), h('th', {}, 'In the list'), h('th', {}, 'Address'), h('th', {}, 'Person'), h('th', {}, 'Remember the address'))),
-      h('tbody', {}, list_.map((row) => {
-        const tick = h('input', { type: 'checkbox', checked: row.send, 'aria-label': `Send to ${row.name || row.address}`,
-          onchange: (e) => { row.send = e.target.checked && Boolean(row.person_id); e.target.checked = row.send; refresh(); } });
-        const keep = h('input', { type: 'checkbox', checked: row.remember,
-          'aria-label': `Remember the address of ${row.name || row.address}`, onchange: (e) => { row.remember = e.target.checked; } });
+    const table = (part) => h('div', { class: 'table-scroll' }, h('table', { class: 'table compact' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Keep'), h('th', {}, 'In the list'), h('th', {}, 'Address'), h('th', {}, 'Person'), h('th', {}, 'Now'))),
+      h('tbody', {}, part.map((row) => {
+        const tick = h('input', { type: 'checkbox', checked: row.keep, 'aria-label': `Keep the address of ${row.name || row.address}`,
+          onchange: (e) => { row.keep = e.target.checked && Boolean(row.person_id); e.target.checked = row.keep; count(); } });
+        const now = h('span', {});
+        showStatus(row, now);
         return h('tr', {},
           h('td', {}, tick),
           h('td', {}, row.name || '—', ' ', badge(...MATCH_WORDS[row.match])),
           h('td', { class: 'muted' }, row.address),
-          h('td', {}, row.match === 'recognised' ? preview.everyone.find((p) => p.id === row.person_id)?.name : personSelect(row, tick, keep)),
-          h('td', {}, row.match === 'recognised' ? h('span', { class: 'faint' }, 'Known') : keep));
+          h('td', {}, row.match === 'recognised' ? everyone.get(row.person_id)?.name : personSelect(row, tick, now)),
+          h('td', {}, now));
       }))));
 
+    const counts = { recognised: 0, name: 0, check: 0, unknown: 0, duplicate: 0 };
+    rows.forEach((r) => { counts[r.match] += 1; });
+    const same = (r) => r.match === 'recognised' && r.email_status === 'recognised' && !r.keep;
     fill(body,
-      h('p', { class: 'muted' }, `${rows.length} addresses: ${counts.recognised} recognised, ${counts.name} found by name, ${counts.check} to check, ${counts.unknown} not found`
+      h('p', { class: 'muted' }, `${plural(rows.length, 'address', 'addresses')}: ${counts.recognised} recognised, ${counts.name} found by name, ${counts.check} to check, ${counts.unknown} not found`
         + (counts.duplicate ? `, ${counts.duplicate} given twice` : '') + '.'),
-      attention.length ? [h('h3', { class: 'form-section' }, 'To look at'), table(attention)] : null,
-      counts.recognised ? h('details', { class: 'version-history' }, h('summary', {}, `The ${counts.recognised} recognised`), table(rows.filter((r) => r.match === 'recognised'))) : null,
-      h('h3', { class: 'form-section' }, 'Who to write to'),
-      segmented(WHO, who, { label: 'Who to write to', onchange: (value) => { who = value; refresh(); } }),
-      summary);
-    buttons(h('button', { class: 'btn', type: 'button', onclick: stepList }, 'Back'), cancel(), go);
-    refresh();
+      table(rows.filter((r) => !same(r))),
+      rows.some(same) ? h('details', { class: 'version-history' }, h('summary', {}, `${rows.filter(same).length} already kept`), table(rows.filter(same))) : null);
+    buttons(h('button', { class: 'btn', type: 'button', onclick: stepList }, 'Back'), go);
+    go.onclick = async () => {
+      go.disabled = true;
+      try {
+        const done = await saveSetup('people/emails/save', { ...list,
+          rows: rows.filter((r) => r.keep && r.person_id).map((r) => ({ row: r.row, person_id: r.person_id })) });
+        toast(`${plural(done.kept, 'address', 'addresses')} kept with the people`);
+        list = null;
+        text.value = '';
+        file.value = '';
+        stepWho();
+      } catch (error) {
+        go.disabled = false;
+        formError(body, errorText(error));
+      }
+    };
+    count();
   };
 
-  // Step 3: the last look before sending
-  const stepConfirm = (preview, rows, who, count) => {
-    const { phase } = preview;
+  // Step 2: the last look before sending
+  const stepConfirm = (plan) => {
+    const { phase } = plan;
+    const calendar = withCalendar();
     fill(body,
-      h('p', {}, h('strong', {}, `${count} message${count === 1 ? '' : 's'}`), ` will be sent from ${state.session.mailInfo?.address || 'the account'}, each with the person’s shifts and their calendar file.`),
-      !phase.published ? h('div', { class: 'notice warn' }, icon('alert'),
-        h('span', {}, `The rota is not published yet (printouts say “${phase.print_says}”): what people receive may still change.`)) : null,
+      h('p', {}, h('strong', {}, plural(plan.count, 'message')), ` will be sent from ${state.session.mailInfo?.address || 'the account'}, each with the person’s shifts`
+        + (calendar ? ' and their calendar file.' : ', without a calendar file.')),
+      phaseNotice(phase),
       phase.published && phase.changes ? h('p', { class: 'muted' }, `${phase.changes} change${phase.changes === 1 ? '' : 's'} since version ${phase.version}: changed shifts are marked “(changed)” in the messages.`) : null,
       h('p', { class: 'muted' }, 'A sent message cannot be taken back.'));
-    buttons(h('button', { class: 'btn', type: 'button', onclick: () => stepCheck(preview, rows) }, 'Back'), cancel(),
+    buttons(h('button', { class: 'btn', type: 'button', onclick: stepWho }, 'Back'), closeButton(),
       h('button', { class: 'btn primary', type: 'button', onclick: async (e) => {
         const go = e.currentTarget;  // after an await, the event no longer knows its button
         go.disabled = true;
         try {
-          const sendRows = rows.filter((r) => r.send && r.person_id).map((r) => ({ row: r.row, person_id: r.person_id, remember: Boolean(r.remember) }));
           needPen();  // another computer edits: say so, send nothing
-          const status = await api.post(monthPath(month.id, '/mail/send'), { ...list, rows: sendRows, who });
-          list = null;
-          text.value = '';
-          stepProgress(status);
+          stepProgress(await api.post(monthPath(month.id, '/mail/send'), { who, calendar }));
         } catch (error) {
           go.disabled = false;
           formError(body, errorText(error));
         }
-      } }, icon('message'), `Send ${count} message${count === 1 ? '' : 's'} now`));
+      } }, icon('message'), `Send ${plural(plan.count, 'message')} now`));
   };
 
-  // Step 4: progress, then the report
-  const stepProgress = (status) => {
+  // Step 3: progress, then the report
+  const stepProgress = (first) => {
     sending = true;
     const draw = (s) => {
       const finished = s.sent + s.failed.length;
@@ -334,22 +539,18 @@ export function openMailer() {
         s.done && s.stopped ? h('p', { class: 'warn-text' }, `Stopped: ${s.total - finished} not sent.`) : null,
         s.failed.length ? [h('h3', { class: 'form-section' }, `Not sent (${s.failed.length})`),
           h('ul', { class: 'summary-list' }, s.failed.map((f) => h('li', {}, h('strong', {}, f.name), ` · ${f.reason}`)))] : null,
-        s.done && !s.failed.length && !s.problem && !s.stopped ? h('p', { class: 'ok-text' }, 'Everyone in the list has their schedule.') : null);
+        s.done && !s.failed.length && !s.problem && !s.stopped ? h('p', { class: 'ok-text' }, 'Everyone has their schedule.') : null);
       if (s.done) {
         sending = false;
-        clearInterval(timer);
-        buttons(cancel());
+        buttons(closeButton());
+        afterSending();
         loadMailInfo();
       }
     };
     buttons(h('button', { class: 'btn', type: 'button', onclick: () => api.post('/api/mail/stop', {}).catch(() => {}) }, 'Stop'));
-    draw(status);
-    timer = setInterval(async () => {
-      try {
-        draw(await api.get('/api/mail/status'));
-      } catch { /* the next tick tries again */ }
-    }, 700);
+    draw(first);
+    if (!first.done) stop = watchSending(draw);
   };
 
-  stepList();
+  stepWho();
 }

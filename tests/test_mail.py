@@ -19,8 +19,9 @@ from .appscript_fake import FakeMailScript
 
 CODE = "abcd efgh ijkl mnop"  # shaped like an app password; invented
 SENDER = "rota@centre.example"
-LIST = "\n".join(["Name\tE-mail", "Ana Berg\tana.berg@example.org", "Ben Cole\tben.cole@example.org",
-                  "Cleo Dane\tcleo@example.org", "Someone Else\tsomeone@example.org"])
+ANA, BEN, CLEO = "ana.berg@example.org", "ben.cole@example.org", "cleo@example.org"
+LIST = "\n".join(["Name\tE-mail", f"Ana Berg\t{ANA}", f"Ben Cole\t{BEN}",
+                  f"Cleo Dane\t{CLEO}", "Someone Else\tsomeone@example.org"])
 
 
 class PretendServer:
@@ -82,22 +83,31 @@ class MailTest(unittest.TestCase):
         self.app.mail_test({})
         self.server.sent.clear()
 
-    def rows(self, preview, **changes):
-        return [{"row": r["row"], "person_id": changes.get(r["name"], r["person_id"]), "remember": r["remember"]}
-                for r in preview["rows"] if r["send"] or r["name"] in changes]
+    def keep(self, **addresses):
+        """Addresses kept with the people, as the coordinator gives them (person id → address)."""
+        salt = self.app.store.email_salt()
+        for person_id, address in addresses.items():
+            emails.remember(self.app.people, person_id, address, salt)
+
+    def everyone(self):
+        self.keep(ana=ANA, ben=BEN, cleo=CLEO)
+
+    def to(self):
+        return [m["To"].addresses[0].addr_spec for m in self.server.sent]
 
     # -- off by default ---------------------------------------------------------
 
     def test_off_until_set_up_and_tested(self):
+        self.everyone()
         self.assertEqual(self.app.mail_info()["configured"], False)
-        for call in (lambda: self.app.mail_preview("2026-12", {"text": LIST}),
-                     lambda: self.app.mail_send("2026-12", {"text": LIST, "rows": [{"row": 1, "person_id": "ana"}]})):
+        for call in (lambda: self.app.mail_send("2026-12", {}),
+                     lambda: self.app.mail_one("2026-12", {"person_id": "ana"})):
             with self.assertRaisesRegex(ApiError, "not set up"):
                 call()
         self.app.mail_save({"account": {"address": SENDER, "password": CODE}})
         self.assertEqual(self.app.mail_info()["configured"], False)  # saved, not yet proved to work
         with self.assertRaisesRegex(ApiError, "not set up"):
-            self.app.mail_preview("2026-12", {"text": LIST})
+            self.app.mail_send("2026-12", {})
         self.assertEqual(self.server.logins, [])  # and nothing ever connected
         self.assertFalse(self.server.sent)
 
@@ -136,63 +146,68 @@ class MailTest(unittest.TestCase):
             with self.assertRaises(mail.MailError):
                 fresh.save(bad)
 
-    # -- the list -----------------------------------------------------------------
+    # -- addresses from a list ------------------------------------------------------
 
     def test_reading_lists(self):
         entries = mail.read_list("Ana Berg <Ana.Berg@Example.org>\nben.cole@example.org\nnot a line with an address")
-        self.assertEqual([(e.name, e.address) for e in entries], [("Ana Berg", "ana.berg@example.org"), ("", "ben.cole@example.org")])
+        self.assertEqual([(e.name, e.address) for e in entries], [("Ana Berg", ANA), ("", BEN)])
         form = "Timestamp\tEmail address\tFirst name\tLast name\tMorning\n1/11\tana.berg@example.org\tAna\tBerg\tTue 1, Wed 2"
-        self.assertEqual([(e.name, e.address) for e in mail.read_list(form)], [("Ana Berg", "ana.berg@example.org")])
-        self.assertEqual(mail.mask("ana.berg@example.org"), "an•••@example.org")
+        self.assertEqual([(e.name, e.address) for e in mail.read_list(form)], [("Ana Berg", ANA)])
 
-    def test_preview_recognises_by_fingerprint_then_name_and_shows_no_address(self):
-        self.set_up_account()
-        salt = self.app.store.email_salt()
-        emails.remember(self.app.people, "ana", "ana.berg@example.org", salt)
-        preview = self.app.mail_preview("2026-12", {"text": LIST + "\nAna again\tana.berg@example.org"})
-        found = {r["name"]: (r["person_id"], r["match"], r["send"], r["remember"]) for r in preview["rows"]}
-        self.assertEqual(found["Ana Berg"], ("ana", "recognised", True, False))
-        self.assertEqual(found["Ben Cole"], ("ben", "name", True, True))        # a first address: remembered by default
-        self.assertEqual(found["Someone Else"], (None, "unknown", False, False))
-        self.assertEqual(found["Ana again"][1:3], ("duplicate", False))
-        self.assertNotIn("ana.berg", json.dumps(preview))
-        self.assertEqual(preview["rows"][0]["address"], "an•••@example.org")
-        self.assertEqual([p["id"] for p in preview["people"]], ["ana", "ben"])  # those with shifts
-        self.assertEqual(preview["phase"]["state"], "draft")
+    def test_a_list_adds_addresses(self):
+        preview = self.app.emails_preview({"text": LIST + "\nAna again\tana.berg@example.org"})
+        found = {r["name"]: (r["person_id"], r["match"], r["keep"], r["address"]) for r in preview["rows"]}
+        self.assertEqual(found["Ana Berg"], ("ana", "name", True, ANA))  # a first address: kept by default
+        self.assertEqual(found["Someone Else"], (None, "unknown", False, "someone@example.org"))
+        self.assertEqual(found["Ana again"][1:3], ("unknown", False))  # a name that is nobody's: to choose by hand
+        self.assertIn("ana", [p["id"] for p in preview["everyone"]])
+        rows = [{"row": r["row"], "person_id": r["person_id"]} for r in preview["rows"] if r["keep"]]
+        done = self.app.emails_save({"text": LIST, "rows": rows + [{"row": 99, "person_id": "dov"}, {"row": 4, "person_id": "nobody"}]})
+        self.assertEqual(done["kept"], 3)  # Ana, Ben, Cleo; a row not in the list or an unknown person: nothing
+        self.assertEqual({p.id: p.email for p in self.app.people if p.email}, {"ana": ANA, "ben": BEN, "cleo": CLEO})
+        self.assertIn(ANA, json.dumps(done["people"]))  # the People screen shows them at once
+        # Given again: recognised, nothing to keep. A different one for Ben: his choice to make.
+        again = self.app.emails_preview({"text": "Ana Berg\tana.berg@example.org\nBen Cole\tben.new@example.org"})["rows"]
+        self.assertEqual([(r["match"], r["email_status"], r["keep"]) for r in again],
+                         [("recognised", "recognised", False), ("name", "changed", False)])
 
     def test_a_known_address_wins_over_a_name(self):
-        self.set_up_account()
         salt = self.app.store.email_salt()
-        emails.remember(self.app.people, "ana", "ana.berg@example.org", salt)
-        rows = self.app.mail_preview("2026-12", {"text": "Ana Berg\tana.old@example.org\nAnita\tana.berg@example.org"})["rows"]
-        self.assertEqual([(r["match"], r["send"]) for r in rows], [("duplicate", False), ("recognised", True)])
+        self.app.people[0].email_fp = emails.fingerprint(ANA, salt)  # known by a fingerprint only (an older version)
+        rows = self.app.emails_preview({"text": "Ana Berg\tana.old@example.org\nAnita\tana.berg@example.org"})["rows"]
+        self.assertEqual([(r["match"], r["keep"]) for r in rows], [("duplicate", False), ("recognised", True)])
+
+    # -- who gets a message ------------------------------------------------------------
 
     def test_the_plan_is_worked_out_here(self):
-        chosen = {"rows": [{"row": 1, "person_id": "ana"}, {"row": 3, "person_id": "cleo"}, {"row": 9, "person_id": "ana"}]}
-        plan = self.app.mail_plan("2026-12", {**chosen, "who": "all"})
-        self.assertEqual((plan["count"], plan["send_to"], plan["missing"], plan["no_shift"]), (1, ["ana"], ["Ben C."], 1))
-        self.assertEqual(self.app.mail_plan("2026-12", {**chosen, "who": "changed"})["count"], 0)  # nothing published yet
-        self.assertEqual(self.app.mail_plan("2026-12", {"rows": "nonsense", "who": "x"})["count"], 0)
+        self.keep(ana=ANA, cleo=CLEO)
+        plan = self.app.mail_plan("2026-12", {"who": "all"})
+        self.assertEqual((plan["count"], plan["send_to"], plan["without_address"], plan["concerned"]), (1, ["ana"], ["Ben C."], 2))
+        self.assertEqual(plan["phase"]["state"], "draft")
+        self.assertEqual(self.app.mail_plan("2026-12", {"who": "changed"})["count"], 0)  # nothing published yet
+        self.assertEqual(self.app.mail_plan("2026-12", {"who": "x"})["count"], 1)  # anything else: everyone
+        self.assertNotIn("example.org", json.dumps(plan))
 
-    def test_nothing_is_remembered_if_the_sending_does_not_start(self):
+    def test_nobody_to_send_to(self):
         self.set_up_account()
-        preview = self.app.mail_preview("2026-12", {"text": LIST})
         with self.assertRaisesRegex(ApiError, "Nobody to send to"):
-            self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview), "who": "changed"})
-        self.assertFalse(any(p.email_fp for p in self.app.people))
+            self.app.mail_send("2026-12", {"who": "all"})  # no address kept
+        self.everyone()
+        with self.assertRaisesRegex(ApiError, "Nobody to send to"):
+            self.app.mail_send("2026-12", {"who": "changed"})
 
     # -- sending ---------------------------------------------------------------------
 
     def test_one_message_per_person_with_their_calendar(self):
         self.set_up_account()
-        preview = self.app.mail_preview("2026-12", {"text": LIST})
-        started = self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview), "who": "all"})
-        self.assertEqual(started["total"], 2)  # Cleo is in the list but has no shift
+        self.everyone()
+        started = self.app.mail_send("2026-12", {"who": "all"})
+        self.assertEqual(started["total"], 2)  # Cleo has an address but no shift
         status = wait_done(self.app)
         self.assertEqual((status["sent"], status["failed"], status["problem"]), (2, [], ""))
         by_to = {m["To"].addresses[0].addr_spec: m for m in self.server.sent}
-        self.assertEqual(sorted(by_to), ["ana.berg@example.org", "ben.cole@example.org"])
-        message = by_to["ana.berg@example.org"]
+        self.assertEqual(sorted(by_to), [ANA, BEN])
+        message = by_to[ANA]
         self.assertEqual(len(message["To"].addresses), 1)
         self.assertEqual(message["Subject"], "Your shifts for December 2026")
         self.assertEqual(str(message["From"]), f"Rota – Demo <{SENDER}>")
@@ -206,51 +221,58 @@ class MailTest(unittest.TestCase):
         calendar = calendar.decode("utf-8") if isinstance(calendar, bytes) else calendar
         self.assertIn("METHOD:PUBLISH", calendar)
         self.assertEqual(calendar.count("BEGIN:VEVENT"), 2)
-        # Who was e-mailed is remembered (for version 0, a draft); Ben's address kept, since it was his first.
+        # Who was e-mailed is remembered (for version 0, a draft).
         self.assertEqual(self.app.month("2026-12").mailed, {"ana": 0, "ben": 0})
-        self.assertEqual(next(p for p in self.app.people if p.id == "ben").email, "ben.cole@example.org")
+        found = {p["id"]: (p["has_email"], p["mailed"]) for p in self.app.messages("2026-12")["people"]}
+        self.assertEqual((found["ana"], found["cleo"]), ((True, True), (True, False)))
 
-    def test_addresses_are_kept_with_the_people_only(self):
+    def test_the_calendar_file_is_optional(self):
         self.set_up_account()
-        preview = self.app.mail_preview("2026-12", {"text": LIST})
-        answers = [preview, self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview)}), wait_done(self.app),
-                   self.app.mail_info(), self.app.month_view("2026-12")]
-        for answer in answers:  # at most masked ("an•••@example.org"), in the check of the list just given
-            for whole in ("ana.berg", "ben.cole", "cleo@", "someone@"):
-                self.assertNotIn(whole, json.dumps(answer))
-        for answer in answers[1:]:
+        self.everyone()
+        self.app.mail_send("2026-12", {"who": "all", "calendar": False})
+        wait_done(self.app)
+        self.assertEqual(sorted(self.to()), [ANA, BEN])
+        self.assertEqual([list(m.iter_attachments()) for m in self.server.sent], [[], []])
+        bodies = " ".join(m.get_body(preferencelist=("plain",)).get_content() for m in self.server.sent)
+        self.assertIn("Lunch cook", bodies)  # the shifts are in the messages all the same
+
+    def test_addresses_never_leave_the_people(self):
+        self.set_up_account()
+        self.everyone()
+        answers = [self.app.mail_plan("2026-12", {}), self.app.mail_send("2026-12", {}), wait_done(self.app),
+                   self.app.mail_info(), self.app.month_view("2026-12"), self.app.messages("2026-12")]
+        for answer in answers:
             self.assertNotIn("example.org", json.dumps(answer))
-        for path in self.root.rglob("*"):  # those ticked "Remember" are with the people, nowhere else
+        for path in self.root.rglob("*"):  # kept with the people, nowhere else
             if path.is_file() and not path.name.startswith("people."):
                 self.assertNotIn(b"example.org", path.read_bytes(), path.name)
 
     def test_only_changed_and_only_not_yet_emailed(self):
         self.set_up_account()
+        self.everyone()
         month = self.app.month("2026-12")
         versions.publish(month, self.app.people, self.app.settings)
         self.app.store.save_month(month)
-        preview = self.app.mail_preview("2026-12", {"text": LIST})
-        self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview), "who": "all"})
+        self.app.mail_send("2026-12", {"who": "all"})
         wait_done(self.app)
         self.assertEqual(self.app.month("2026-12").mailed, {"ana": 1, "ben": 1})
         self.server.sent.clear()
         with self.assertRaisesRegex(ApiError, "Nobody to send to"):  # everyone has version 1 already
-            self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview), "who": "new"})
+            self.app.mail_send("2026-12", {"who": "new"})
         self.app.assign("2026-12", {"task_id": "lunch", "date": "2026-12-03", "position": 0, "person_id": "ana"})  # after printing
-        preview = self.app.mail_preview("2026-12", {"text": LIST})
-        self.assertEqual({p["id"]: p["changed"] for p in preview["people"]}, {"ana": True, "ben": False})
-        self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview), "who": "changed"})
+        self.assertEqual(self.app.mail_plan("2026-12", {"who": "changed"})["send_to"], ["ana"])
+        self.app.mail_send("2026-12", {"who": "changed"})
         wait_done(self.app)
-        self.assertEqual([m["To"].addresses[0].addr_spec for m in self.server.sent], ["ana.berg@example.org"])
+        self.assertEqual(self.to(), [ANA])
         self.assertIn("(changed)", self.server.sent[0].get_body(preferencelist=("plain",)).get_content())
         self.app.undo("2026-12", {})  # undoing the shift does not forget who was e-mailed
         self.assertEqual(self.app.month("2026-12").mailed, {"ana": 1, "ben": 1})
 
     def test_a_refused_address_does_not_stop_the_others(self):
         self.set_up_account()
-        self.server.refuse = {"ana.berg@example.org"}
-        preview = self.app.mail_preview("2026-12", {"text": LIST})
-        self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview)})
+        self.everyone()
+        self.server.refuse = {ANA}
+        self.app.mail_send("2026-12", {})
         status = wait_done(self.app)
         self.assertEqual(status["sent"], 1)
         self.assertEqual(status["failed"], [{"name": "Ana Berg", "reason": "The address was refused by the mail server."}])
@@ -258,11 +280,13 @@ class MailTest(unittest.TestCase):
 
     def test_stop_and_one_sending_at_a_time(self):
         self.set_up_account()
+        self.everyone()
         self.server.hold = threading.Event()
-        preview = self.app.mail_preview("2026-12", {"text": LIST})
-        self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview)})
+        self.app.mail_send("2026-12", {})
         with self.assertRaisesRegex(ApiError, "already being sent"):
-            self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview)})
+            self.app.mail_send("2026-12", {})
+        with self.assertRaisesRegex(ApiError, "already being sent"):
+            self.app.mail_one("2026-12", {"person_id": "cleo"})
         with self.assertRaisesRegex(ApiError, "being sent"):
             self.app.mail_remove({})
         self.app.mail_stop({})
@@ -273,22 +297,22 @@ class MailTest(unittest.TestCase):
 
     def test_a_lost_password_stops_everything(self):
         self.set_up_account()
+        self.everyone()
         self.server.wrong_password = True
-        preview = self.app.mail_preview("2026-12", {"text": LIST})
-        self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview)})
+        self.app.mail_send("2026-12", {})
         status = wait_done(self.app)
         self.assertEqual(status["sent"], 0)
         self.assertIn("refused the app password", status["problem"])
 
     def test_no_connection_stops_at_once(self):
         self.set_up_account()
+        self.everyone()
 
         def unreachable(_settings):
             raise OSError("network is unreachable")
 
         self.app.mail.connect = unreachable
-        preview = self.app.mail_preview("2026-12", {"text": LIST})
-        self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview)})
+        self.app.mail_send("2026-12", {})
         status = wait_done(self.app)
         self.assertEqual((status["sent"], status["failed"]), (0, []))
         self.assertIn("could not be reached", status["problem"])
@@ -301,6 +325,80 @@ class MailTest(unittest.TestCase):
         self.assertEqual(len(message["To"].addresses), 1)
         self.assertNotIn("\n", message["Subject"])
 
+    # -- one person ---------------------------------------------------------------------
+
+    def test_one_person_at_the_address_kept(self):
+        self.set_up_account()
+        self.everyone()
+        self.assertEqual(self.app.personal("2026-12", {"person": "ana"})["email"], ANA)
+        started = self.app.mail_one("2026-12", {"person_id": "ana"})
+        self.assertEqual((started["total"], started["to"], started["keep"]), (1, ANA, False))
+        status = wait_done(self.app)
+        self.assertEqual((status["sent"], self.to()), (1, [ANA]))
+        self.assertEqual(len(list(self.server.sent[0].iter_attachments())), 1)
+        self.assertEqual(self.app.month("2026-12").mailed, {"ana": 0})
+        self.assertTrue(self.app.personal("2026-12", {"person": "ana"})["mailed"])
+
+    def test_one_person_at_an_address_typed(self):
+        self.set_up_account()
+        with self.assertRaisesRegex(ApiError, "No e-mail address is known for Cleo D.: type it"):
+            self.app.mail_one("2026-12", {"person_id": "cleo"})
+        with self.assertRaisesRegex(ApiError, "does not look right"):
+            self.app.mail_one("2026-12", {"person_id": "cleo", "address": "cleo@"})
+        for nobody in ("nobody", ""):
+            with self.assertRaisesRegex(ApiError, "Choose a person"):
+                self.app.mail_one("2026-12", {"person_id": nobody, "address": CLEO})
+        self.app.mail_one("2026-12", {"person_id": "cleo", "address": " Cleo@Example.org ", "keep": False})
+        wait_done(self.app)
+        self.assertEqual(self.to(), [CLEO])
+        body = self.server.sent[0].get_body(preferencelist=("plain",)).get_content()
+        self.assertIn("You have no shift", body)  # written to all the same, with no calendar file
+        self.assertEqual(list(self.server.sent[0].iter_attachments()), [])
+        self.assertEqual(next(p for p in self.app.people if p.id == "cleo").email, "")  # not kept: not asked
+        self.server.sent.clear()
+        with self.assertRaisesRegex(ApiError, "Type the address of Ana B."):  # the field emptied: not the one kept
+            self.app.mail_one("2026-12", {"person_id": "ana", "address": " "})
+        started = self.app.mail_one("2026-12", {"person_id": "ana", "address": ANA, "keep": True, "calendar": False})
+        wait_done(self.app)
+        self.assertEqual((started["keep"], self.to()), (True, [ANA]))
+        self.assertEqual(list(self.server.sent[0].iter_attachments()), [])  # the calendar file left out
+        self.assertEqual(next(p for p in self.app.people if p.id == "ana").email, ANA)
+
+    def test_an_address_typed_is_kept_only_once_sent(self):
+        self.set_up_account()
+        self.keep(ana=ANA)
+        self.server.refuse = {"ana.typo@example.org"}
+        self.app.mail_one("2026-12", {"person_id": "ana", "address": "ana.typo@example.org", "keep": True})
+        self.assertEqual(wait_done(self.app)["sent"], 0)
+        self.assertEqual(next(p for p in self.app.people if p.id == "ana").email, ANA)  # the good one stays
+
+    def test_looking_writes_nothing(self):
+        people = self.root / "people.json"
+        before = people.read_bytes()
+        self.app.check_email({"person_id": "ana", "address": ANA})
+        self.app.emails_preview({"text": LIST})
+        self.assertEqual(people.read_bytes(), before)  # not even the salt: these need no pen
+
+    def test_an_archived_person_is_not_written_to(self):
+        self.set_up_account()
+        self.everyone()
+        next(p for p in self.app.people if p.id == "ana").archived = True
+        with self.assertRaisesRegex(ApiError, "Choose a person"):
+            self.app.mail_one("2026-12", {"person_id": "ana"})
+        self.assertEqual(self.app.mail_plan("2026-12", {})["send_to"], ["ben"])
+
+    def test_what_an_address_typed_is(self):
+        self.keep(ana=ANA)
+        salt = self.app.store.email_salt()
+        check = lambda person, address: self.app.check_email({"person_id": person, "address": address})  # noqa: E731
+        self.assertEqual(check("ana", " ANA.berg@example.org"), {"state": "recognised", "keep": False, "owner": None})
+        self.assertEqual(check("ana", "ana.new@example.org"), {"state": "changed", "keep": False, "owner": None})
+        self.assertEqual(check("ben", ANA), {"state": "other", "keep": False, "owner": "Ana Berg"})
+        self.assertEqual(check("cleo", CLEO), {"state": "new", "keep": True, "owner": None})
+        self.assertEqual(check("cleo", "cleo@")["state"], "invalid")
+        self.assertEqual(check("nobody", CLEO)["state"], "invalid")
+        self.app.people[1].email_fp = emails.fingerprint(BEN, salt)  # known by a fingerprint only
+        self.assertEqual(check("ben", BEN), {"state": "recognised", "keep": True, "owner": None})
 
 
 class ScriptMailTest(unittest.TestCase):
@@ -333,12 +431,11 @@ class ScriptMailTest(unittest.TestCase):
         self.google.requests.clear()
         return answer
 
-    def rows(self, preview):
-        return [{"row": r["row"], "person_id": r["person_id"], "remember": r["remember"]} for r in preview["rows"] if r["send"]]
-
-    def send(self, who="all"):
-        preview = self.app.mail_preview("2026-12", {"text": LIST})
-        self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview), "who": who})
+    def send(self, who="all", calendar=True):
+        salt = self.app.store.email_salt()
+        for person_id, address in (("ana", ANA), ("ben", BEN), ("cleo", CLEO)):
+            emails.remember(self.app.people, person_id, address, salt)
+        self.app.mail_send("2026-12", {"who": who, "calendar": calendar})
         return wait_done(self.app)
 
     def test_set_up_tested_and_never_shown(self):
@@ -404,6 +501,11 @@ class ScriptMailTest(unittest.TestCase):
         # The key never travels, and nothing goes anywhere but Google.
         self.assertNotIn(self.google.key.encode(), b"".join(r[3] for r in self.google.requests))
         self.assertEqual(set(self.google.hosts), {"script.google.com", "script.googleusercontent.com"})
+
+    def test_the_calendar_file_is_optional(self):
+        self.set_up_script()
+        self.assertEqual(self.send(calendar=False)["sent"], 2)
+        self.assertEqual([m["calendar"] for m in self.google.sent], ["", ""])
 
     def test_addresses_are_kept_with_the_people_only(self):
         self.set_up_script()

@@ -1,10 +1,12 @@
 // Schedules: pick a person in a few keystrokes and copy their schedule,
-// ready to paste in an e-mail; then the next person. Everyone's message is
-// loaded at once (and again after each change to the rota), so it is instant.
+// ready to paste in an e-mail (or e-mail it from here, when sending is set up);
+// then the next person. Everyone's message is loaded at once (and again after
+// each change to the rota), so it is instant.
 import { api, monthPath, printUrl } from './api.js';
-import { openDialog } from './components.js';
+import { changes, openDialog } from './components.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { openMailer, openMailOne } from './mailer.js';
 import { errorText } from './setup.js';
 import { setSession, state, subscribe } from './state.js';
 import { copyText, toast } from './ui.js';
@@ -89,6 +91,9 @@ export function schedulesFinder() {
       h('pre', { class: 'finder-text' }, person.message),
       h('div', { class: 'finder-actions' },
         h('button', { class: 'btn primary', type: 'button', onclick: () => copyAndNext() }, icon('check'), 'Copy', h('kbd', {}, 'Enter')),
+        state.session.mailInfo?.configured ? changes(h('button', { class: 'btn', type: 'button',
+          title: person.has_email ? 'Send it to the address kept for them' : 'No address kept yet: type it in the next window',
+          onclick: () => openMailOne(person.id) }, icon('message'), 'E-mail…')) : null,
         h('button', { class: 'btn', type: 'button', disabled: !person.shifts, onclick: () => calendarFile(person) }, icon('calendar'), 'Calendar file'),
         h('button', { class: 'btn ghost', type: 'button', disabled: !person.shifts,
           onclick: () => window.open(printUrl(state.month.id, 'people', { person: person.id }), '_blank') }, 'Print')));
@@ -106,7 +111,9 @@ export function schedulesFinder() {
       onmousedown: (e) => e.preventDefault(),  // keep the focus in the box
       onclick: () => { active = i; refresh(); },
       ondblclick: () => { active = i; copyAndNext(); },
-    }, h('span', { class: 'finder-name' }, p.name), h('span', { class: 'faint' }, p.shifts ? `${p.shifts} · ${p.hours} h` : '—'))),
+    }, h('span', { class: 'finder-name' }, p.name),
+    p.mailed ? h('span', { class: 'finder-mailed', title: 'E-mailed this version' }, icon('message'), h('span', { class: 'visually-hidden' }, 'E-mailed')) : null,
+    h('span', { class: 'faint' }, p.shifts ? `${p.shifts} · ${p.hours} h` : '—'))),
     matches.length > SHOWN ? h('li', { class: 'faint finder-more' }, `${matches.length - SHOWN} more: type more letters`) : '');
     showPreview();
   }
@@ -143,9 +150,14 @@ export function openSchedules() {
   const finder = schedulesFinder();
   const dialog = openDialog({
     title: `Schedules — ${state.month.title}`, wide: true,
-    subtitle: 'Type a few letters, Enter copies the schedule, paste it in your e-mail; then the next name.',
+    subtitle: state.session.mailInfo?.configured
+      ? 'Type a few letters: Enter copies the schedule to paste in your e-mail, “E-mail…” sends it from Rota Planner; then the next name.'
+      : 'Type a few letters, Enter copies the schedule, paste it in your e-mail; then the next name.',
     body: [finder],
-    actions: [h('span', { class: 'spacer' }), h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Close')],
+    actions: [
+      state.session.mailInfo?.configured ? changes(h('button', { class: 'btn', type: 'button',
+        onclick: () => { dialog.close(); openMailer(); } }, icon('message'), 'E-mail everyone…')) : null,
+      h('span', { class: 'spacer' }), h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Close')],
   });
   // Messages may arrive (or change) while the dialog is open.
   const stop = subscribe(() => { if (finder.isConnected) finder.refresh(); else stop(); });

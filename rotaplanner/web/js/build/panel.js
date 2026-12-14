@@ -7,6 +7,7 @@ import { icon } from '../icons.js';
 import { setSession, setUi, state } from '../state.js';
 import { hint } from '../help.js';
 import { copySchedule } from '../schedules.js';
+import { openMailOne } from '../mailer.js';
 import { openMenu } from '../ui.js';
 import { datesBetween, monthTitle, shownEvent, visibleDays } from './range.js';
 import { changes, loadBar } from '../components.js';
@@ -253,6 +254,8 @@ function personCard(person, month) {
         title: 'Then click open shifts to give them to this person',
         onclick: () => setSession({ paint: !state.session.paint }) }, icon('brush'), state.session.paint ? 'Painting…' : 'Paint shifts')),
       h('button', { class: 'btn', title: 'Their schedule, ready to paste in an e-mail', onclick: () => copySchedule(person.id) }, icon('message'), 'Copy schedule'),
+      state.session.mailInfo?.configured ? changes(h('button', { class: 'btn', title: 'Send them their schedule from Rota Planner',
+        onclick: () => openMailOne(person.id) }, 'E-mail…')) : null,
       h('button', { class: 'btn ghost', onclick: () => selectPerson(person.id) }, 'Clear')));
 }
 
