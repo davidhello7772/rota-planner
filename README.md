@@ -401,8 +401,10 @@ turned off in Settings › The program › Version and updates); the e-mail if y
 them up (a sealed copy goes to the server, the Google Drive or the shared
 folder you chose, which cannot read it; Rota Planner talks to that server, or
 to your own Google script, in the background, and to nothing else; comments of a finished month never go there). E-mail
-addresses are never kept: only a fingerprint that recognises an address in
-the form's replies but cannot be read back. Notes on a person and on a shift
+addresses are kept with the people only when you choose (in a person's card,
+or ticked when importing), to send each person their schedule: never printed
+or exported, and *Forget it* in the card removes one, also from the earlier
+copies kept on this computer. Notes on a person and on a shift
 are for practical matters only, never health. Comments left with availability replies can be private:
 they are deleted when the month is over, or earlier with *Delete all*.
 *Settings › Backup copy › Save a copy…* puts everything in one file (carry it

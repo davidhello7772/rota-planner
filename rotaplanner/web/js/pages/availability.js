@@ -50,19 +50,22 @@ function importReplies() {
 
   const byId = new Map(people.map((p) => [p.id, p]));
 
-  // The reply's e-mail address, seen only as a fingerprint. What it is for the matched
-  // person (email_status) and whether to remember it come from the program; a person
-  // chosen by hand shows the choice, set to "do not keep".
+  // The reply's e-mail address. What it is for the matched person (email_status) and
+  // whether to keep it come from the program; a person chosen by hand shows the
+  // choice, set to "do not keep". It is kept in the people's list, never in the month.
   const emailCell = (row) => {
-    if (!row.email_fp || !row.person_id) return h('span', { class: 'faint' }, '—');
-    if (row.email_status === 'recognised') return h('span', { class: 'ok-text' }, 'Recognised');
+    if (!row.email || !row.person_id) return h('span', { class: 'faint' }, '—');
+    if (row.email_status === 'recognised') {
+      return h('span', { class: 'ok-text' }, row.remember_email ? 'Recognised · will be kept' : 'Recognised');
+    }
     const known = row.email_status === 'changed' || (!row.email_status && byId.get(row.person_id)?.has_email);
     const owner = row.email_owner && row.email_owner !== row.person_id ? byId.get(row.email_owner)?.name || 'someone else' : null;
     return h('span', { class: 'email-choice' },
+      h('span', { class: 'muted' }, row.email),
       known ? h('span', { class: 'warn-text' }, 'Different from the one known') : null,
       owner ? h('span', { class: 'warn-text' }, `Known for ${owner}`) : null,
       h('select', { class: 'select', 'aria-label': `E-mail of ${row.name}`, onchange: (e) => { row.remember_email = e.target.value === 'remember'; } },
-        h('option', { value: 'remember', selected: row.remember_email }, known ? 'Remember the new one' : 'Remember it'),
+        h('option', { value: 'remember', selected: row.remember_email }, known ? 'Keep the new one' : 'Keep it'),
         h('option', { value: 'keep', selected: !row.remember_email }, known ? 'Keep the one known' : 'Do not keep')));
   };
 
@@ -80,7 +83,7 @@ function importReplies() {
 
   const show = (preview) => {
     rows = preview.rows.map((row) => ({ ...row, keep: !row.replaced && row.match !== 'none' }));
-    const withEmail = rows.some((row) => row.email_fp);
+    const withEmail = rows.some((row) => row.email);
     const c = preview.counts;
     fill(result, 
       h('p', { class: 'muted' }, `${c.replies} replies: ${c.exact} found, ${c.check} to check, ${c.unknown} not found`
@@ -119,7 +122,7 @@ function importReplies() {
     const replies = rows.filter((r) => r.keep && r.person_id);
     try {
       await send('apply', { replies }, (done) => {
-        const remembered = done.remembered ? ` · ${done.remembered} e-mail address${done.remembered > 1 ? 'es' : ''} remembered` : '';
+        const remembered = done.remembered ? ` · ${done.remembered} e-mail address${done.remembered > 1 ? 'es' : ''} kept` : '';
         return `${done.saved} replies saved${remembered}`;
       });
       dialog.close();

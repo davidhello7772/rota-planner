@@ -25,8 +25,8 @@ a Google Sheet. The user is not a programmer.
    are three outgoing connections, all optional. Two go to a server the
    coordinator set up, encrypted with the certificate checked (`tls.py`):
    the e-mail (`mail.py`: a mail server, or the coordinator's own script at
-   script.google.com), only when they press Test or Send (names and
-   shifts then pass through that provider); and the meeting place
+   script.google.com), only when they press Test or Send (names, shifts
+   and each person's address then pass through that provider); and the meeting place
    (`places.py`: the WebDAV server, or the coordinator's own script at
    script.google.com, `appscript.py`), talked to in the background by the
    courier (`sync.py`), which only ever receives sealed files. The third asks the program's own
@@ -64,13 +64,20 @@ a Google Sheet. The user is not a programmer.
    file, its backups and the undo history
    (`App.forget_comments`). Never copy them anywhere else (exports, logs,
    printouts, versions), and never into the sync file once the month is over.
-8. **E-mail addresses are never stored.** Only a one-way fingerprint
-   (`Person.email_fp`, see `emails.py`) is kept, to recognise a reply. An
-   address read from an import is used to compute the fingerprint, then
-   dropped: it is never saved, logged, sent to the screen or put in an
-   export. For e-mailing schedules the coordinator gives the list each time:
-   the addresses live in memory for the sending only, are shown back masked
-   (`an•••@example.org`), and never cross the network (this computer only).
+8. **E-mail addresses are kept only to send each person their schedule.**
+   A person's address (`Person.email`, see `emails.py`) lives in
+   `people.json` only, so also in a backup copy and in the sealed sync file
+   to the other computers. It is kept only when the coordinator chose it
+   (typed in the person's card, or "Keep" ticked in an import or a sending),
+   and is shown only there and in the e-mail windows: never in a month file,
+   a printout, an export (.xlsx, .ics, PDF), a version, the undo history or a
+   log, and it crosses the network only as the recipient of that person's
+   own message. Its one-way fingerprint (`Person.email_fp`) is kept beside it
+   to recognise replies to the availability form (older data may hold a
+   fingerprint only, until the address is given again). Forgetting or
+   replacing an address also removes it from the earlier copies of
+   `people.json` and the copies kept before an import (`Store._write`,
+   `emails.scrub`), whoever wrote the change (a screen, sync).
 9. **Passwords and keys are never sent to the screen** and never leave the
    data folder: the sync key and the WebDAV app password in `sync.json`, the mail account's app password in
    `mail.json` (these must stay readable to log in: private files of this

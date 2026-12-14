@@ -33,20 +33,37 @@ class FingerprintTest(unittest.TestCase):
     def test_an_address_belongs_to_one_person(self):
         people = h.people()
         fp = emails.fingerprint(ANA, SALT)
-        self.assertTrue(emails.remember(people, "ana", fp, SALT))
-        self.assertFalse(emails.remember(people, "ana", fp, SALT))
-        self.assertTrue(emails.remember(people, "ben", fp, SALT))
-        self.assertEqual([p.id for p in people if p.email_fp == fp], ["ben"])
+        self.assertTrue(emails.remember(people, "ana", " Ana.Berg@Example.org ", SALT))
+        self.assertEqual((people[0].email, people[0].email_fp), (ANA, fp))  # kept as compared, with its fingerprint
+        self.assertFalse(emails.remember(people, "ana", ANA, SALT))
+        self.assertTrue(emails.remember(people, "ben", ANA, SALT))
+        self.assertEqual([p.id for p in people if p.email_fp == fp or p.email == ANA], ["ben"])
         self.assertFalse(emails.remember(people, "ben", "made up", SALT))
-        self.assertFalse(emails.remember(people, "nobody", fp, SALT))
-        self.assertFalse(emails.remember(people, "ana", fp, b"\x02" * 16))  # made with another salt
+        self.assertFalse(emails.remember(people, "nobody", ANA, SALT))
+        self.assertFalse(emails.remember(people, "ana", ANA, b""))  # no salt: nothing kept
+        self.assertTrue(emails.forget(people[1]))
+        self.assertEqual((people[1].email, people[1].email_fp), ("", ""))
+        self.assertFalse(emails.forget(people[1]))
+
+    def test_a_fingerprint_only_person_takes_the_address_back(self):
+        people = h.people()
+        people[0].email_fp = emails.fingerprint(ANA, SALT)  # kept so by an older version
+        self.assertTrue(emails.remember_by_default("recognised", people[0]))
+        self.assertTrue(emails.remember(people, "ana", ANA, SALT))
+        self.assertFalse(emails.remember_by_default("recognised", people[0]))  # now kept: nothing to do
+        self.assertTrue(emails.remember_by_default("new", people[1]))
+        self.assertFalse(emails.remember_by_default("changed", people[0]))
+        self.assertFalse(emails.remember_by_default("other", people[0]))
 
     def test_public_record_hides_the_fingerprint(self):
         person = h.people()[0]
         person.email_fp = emails.fingerprint(ANA, SALT)
         shown = emails.public(person)
         self.assertNotIn("email_fp", shown)
-        self.assertTrue(shown["has_email"])
+        self.assertEqual((shown["has_email"], shown["fingerprint_only"], shown["email"]), (False, True, ""))
+        person.email = ANA
+        shown = emails.public(person)
+        self.assertEqual((shown["has_email"], shown["fingerprint_only"], shown["email"]), (True, False, ANA))
 
 
 class AvailabilityTest(unittest.TestCase):
@@ -62,8 +79,8 @@ class AvailabilityTest(unittest.TestCase):
         ana, ben = result["rows"]
         self.assertEqual((ana["person_id"], ana["match"], ana["email_owner"]), ("ana", "exact", "ana"))
         self.assertEqual((ben["person_id"], ben["match"], ben["email_owner"]), ("ben", "exact", None))
-        self.assertTrue(emails.valid(ben["email_fp"]))
-        self.assertNotIn("example.org", json.dumps(result))  # the address is never sent back
+        self.assertEqual((ana["email"], ben["email"]), (ANA, BEN))  # shown, to keep it if the coordinator says so
+        self.assertNotIn("email_fp", json.dumps(result))  # never a fingerprint
 
     def test_what_to_remember_is_decided_here(self):
         self.people[1].email_fp = emails.fingerprint("old@example.org", SALT)
@@ -71,8 +88,12 @@ class AvailabilityTest(unittest.TestCase):
             ("1/11", ANA, "Ana Berg", "Tue 1", "", "", ""),
             ("1/11", BEN, "Ben Cole", "", "", "", ""),
             ("1/11", "cleo@example.org", "Cleo Dane", "", "", "", "")), salt=SALT)["rows"]
+        # Ana was known by a fingerprint only: recognised, and her address kept.
         self.assertEqual([(r["email_status"], r["remember_email"]) for r in rows],
-                         [("recognised", False), ("changed", False), ("new", True)])
+                         [("recognised", True), ("changed", False), ("new", True)])
+        self.people[0].email = ANA  # once kept, recognised with nothing to do
+        rows = availability.preview(self.month, self.people, replies(("1/11", ANA, "Ana Berg", "Tue 1", "", "", "")), salt=SALT)["rows"]
+        self.assertEqual((rows[0]["email_status"], rows[0]["remember_email"]), ("recognised", False))
 
     def test_address_and_name_disagree(self):
         result = availability.preview(self.month, self.people, replies(("1/11", ANA, "Ben Cole", "Tue 1", "", "", "")), salt=SALT)
@@ -87,7 +108,7 @@ class AvailabilityTest(unittest.TestCase):
     def test_without_an_address_column_as_before(self):
         text = "Name\tMorning\tAfternoon\tEvening\nAna Berg\tTue 1\t\t"
         row = availability.preview(self.month, self.people, text, salt=SALT)["rows"][0]
-        self.assertEqual((row["person_id"], row["email_fp"]), ("ana", ""))
+        self.assertEqual((row["person_id"], row["email"]), ("ana", ""))
 
 
 class SaltTest(unittest.TestCase):
@@ -102,76 +123,107 @@ class SaltTest(unittest.TestCase):
 
 
 class PeopleImportTest(unittest.TestCase):
-    def test_addresses_become_fingerprints(self):
+    def test_addresses_are_kept_as_chosen(self):
         people, catalog = h.people(), h.catalog()
-        people[0].email_fp = emails.fingerprint("old@example.org", SALT)
+        emails.remember(people, "ana", "old@example.org", SALT)
         text = "\n".join(["First name\tLast name\tEmail", f"Ana\tBerg\t{ANA}", f"Ben\tCole\t{BEN}",
-                          f"Zoe\tNew\tzoe@example.org", "Yan\tNew\tnot-an-address"])
+                          "Zoe\tNew\tzoe@example.org", "Yan\tNew\tnot-an-address", "Xia\tNew\told@example.org"])
         result = people_import.preview(people, catalog, text, salt=SALT)
-        self.assertNotIn("example.org", json.dumps(result))
-        ana, ben, zoe, yan = result["rows"]
-        self.assertEqual((ana["status"], ana["email_status"]), ("exists", "changed"))
-        self.assertEqual((ben["status"], ben["email_status"]), ("exists", "new"))
-        self.assertEqual(zoe["status"], "new")
-        self.assertTrue(yan["email_invalid"])
+        self.assertNotIn("email_fp", json.dumps(result))
+        ana, ben, zoe, yan, xia = result["rows"]
+        self.assertEqual((ana["status"], ana["email_status"], ana["email"]), ("exists", "changed", ANA))
+        self.assertEqual((ben["status"], ben["email_status"], ben["remember_email"]), ("exists", "new", True))
+        self.assertEqual((zoe["status"], zoe["email"]), ("new", "zoe@example.org"))
+        self.assertEqual((yan["email_invalid"], yan["email"]), (True, ""))
+        self.assertEqual(xia["email_owner"], "Ana B.")
 
-        ana["remember_email"], ben["remember_email"] = False, True  # keep Ana's known one, remember Ben's
-        added = people_import.apply(people, catalog, [ana, ben, zoe, yan], SALT)
-        self.assertEqual(people_import.remember_emails(people, [ana, ben, zoe, yan], SALT), 1)
-        self.assertEqual([p.first_name for p in added], ["Zoe", "Yan"])
-        self.assertEqual(people[0].email_fp, emails.fingerprint("old@example.org", SALT))
-        self.assertEqual(people[1].email_fp, emails.fingerprint(BEN, SALT))
-        self.assertEqual(added[0].email_fp, emails.fingerprint("zoe@example.org", SALT))
-        self.assertEqual(added[1].email_fp, "")
+        ana["remember_email"], ben["remember_email"] = False, True  # keep Ana's known one, keep Ben's
+        added = people_import.apply(people, catalog, [ana, ben, zoe, yan, xia], SALT)
+        self.assertEqual(people_import.remember_emails(people, [ana, ben, zoe, yan, xia], SALT), 1)
+        self.assertEqual([p.first_name for p in added], ["Zoe", "Yan", "Xia"])
+        self.assertEqual(people[0].email, "old@example.org")
+        self.assertEqual((people[1].email, people[1].email_fp), (BEN, emails.fingerprint(BEN, SALT)))
+        self.assertEqual((added[0].email, added[0].email_fp), ("zoe@example.org", emails.fingerprint("zoe@example.org", SALT)))
+        self.assertEqual((added[1].email, added[1].email_fp), ("", ""))
+        self.assertEqual(added[2].email, "")  # Ana's address is never taken from her by an import
 
 
 class PersonCardTest(unittest.TestCase):
     def test_give_replace_and_forget(self):
         people, catalog = h.people(), h.catalog()
-        editing.save_person(people, catalog, {"id": "ana", "first_name": "Ana", "last_name": "Berg", "email": ANA}, salt=SALT)
-        self.assertEqual(people[0].email_fp, emails.fingerprint(ANA, SALT))
+        editing.save_person(people, catalog, {"id": "ana", "first_name": "Ana", "last_name": "Berg", "email": " Ana.Berg@Example.org"}, salt=SALT)
+        self.assertEqual((people[0].email, people[0].email_fp), (ANA, emails.fingerprint(ANA, SALT)))
         with self.assertRaisesRegex(ValueError, "already known for Ana B."):
             editing.save_person(people, catalog, {"id": "ben", "first_name": "Ben", "last_name": "Cole", "email": ANA}, salt=SALT)
         with self.assertRaisesRegex(ValueError, "does not look right"):
             editing.save_person(people, catalog, {"id": "ben", "first_name": "Ben", "last_name": "Cole", "email": "ben@"}, salt=SALT)
-        self.assertEqual(people[1].email_fp, "")  # nothing changed by the refused saves
+        self.assertEqual((people[1].email, people[1].email_fp), ("", ""))  # nothing changed by the refused saves
         editing.save_person(people, catalog, {"id": "ana", "first_name": "Ana", "last_name": "Berg"}, salt=SALT)
-        self.assertTrue(people[0].email_fp)  # saving without an address keeps the one known
+        self.assertEqual(people[0].email, ANA)  # saving without an address keeps the one known
+        editing.save_person(people, catalog, {"id": "ana", "first_name": "Ana", "last_name": "Berg", "email": "new@example.org"}, salt=SALT)
+        self.assertEqual((people[0].email, people[0].email_fp), ("new@example.org", emails.fingerprint("new@example.org", SALT)))
         editing.save_person(people, catalog, {"id": "ana", "first_name": "Ana", "last_name": "Berg", "forget_email": True}, salt=SALT)
-        self.assertEqual(people[0].email_fp, "")
+        self.assertEqual((people[0].email, people[0].email_fp), ("", ""))
 
 
-class NothingKeptTest(unittest.TestCase):
-    """End to end through App: no address in any file, nor in any answer."""
+class WhereAddressesGoTest(unittest.TestCase):
+    """End to end through App: addresses are in people.json only, and go when forgotten."""
 
-    def test_addresses_are_never_stored(self):
+    def test_kept_with_the_people_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Store(Path(tmp))
             store.save_catalog(h.catalog())
             store.save_people(h.people())
             store.save_month(h.month())
             app = App(store)
-            answers = [app.save_person({"person": {"id": "ana", "first_name": "Ana", "last_name": "Berg", "email": ANA}})]
+            app.save_person({"person": {"id": "ana", "first_name": "Ana", "last_name": "Berg", "email": ANA}})
             preview = app.availability_preview("2026-12", {"text": replies(("1/11", BEN, "Ben Cole", "Tue 1", "", "", "Away"))})
-            answers.append(preview)
             row = preview["rows"][0]
             row["remember_email"] = True
             done = app.availability_apply("2026-12", {"replies": [row]})
-            answers.append(done)
             self.assertEqual(done["remembered"], 1)
-            answers.append(app.setup())
-            for answer in answers:
+            self.assertEqual({p.id: p.email for p in app.people if p.email}, {"ana": ANA, "ben": BEN})
+            # The screens of the month never carry them; the set-up screens show them, never a fingerprint.
+            for answer in (done, app.month_view("2026-12"), app.availability("2026-12")):
                 self.assertNotIn("example.org", json.dumps(answer))
-                self.assertNotIn("email_fp", json.dumps(answer.get("people", [])))
+            self.assertIn(ANA, json.dumps(app.setup()["people"]))
+            self.assertNotIn("email_fp", json.dumps(app.setup()["people"]))
+            # On disk: people.json only (and its earlier copies), never a month or its backups.
             for path in Path(tmp).rglob("*"):
-                if path.is_file():
+                if path.is_file() and not path.name.startswith("people."):
                     self.assertNotIn(b"example.org", path.read_bytes(), path.name)
-            self.assertIn("email_salt", json.loads((Path(tmp) / "people.json").read_text()))
+            self.assertIn(ANA, (Path(tmp) / "people.json").read_text())
             # The salt is kept with the people: a restart recognises the same address.
             again = App(Store(Path(tmp)))
             preview = again.availability_preview("2026-12", {"text": replies(("1/11", ANA, "Someone", "Tue 1", "", "", ""))})
             self.assertEqual(preview["rows"][0]["person_id"], "ana")
 
+    def test_forgotten_also_from_the_copies_kept(self):
+        import zipfile
 
-if __name__ == "__main__":
-    unittest.main()
+        from rotaplanner import transfer
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp))
+            store.save_catalog(h.catalog())
+            store.save_people(h.people())
+            store.save_month(h.month())
+            app = App(store)
+            app.save_person({"person": {"id": "ana", "first_name": "Ana", "last_name": "Berg", "email": ANA}})
+            app.save_person({"person": {"id": "ben", "first_name": "Ben", "last_name": "Cole", "email": BEN}})
+            transfer.keep_safety_copy(store, "before-import")
+            # A backup of people.json made with Ana's address in it (a backup is made at most every ten minutes).
+            (store.backups_dir / "people.20260101-000000.json").write_text((Path(tmp) / "people.json").read_text())
+            app.save_person({"person": {"id": "ana", "first_name": "Ana", "last_name": "Berg", "forget_email": True}})
+            for path in store.backups_dir.iterdir():
+                raw = path.read_bytes()
+                if path.suffix == ".zip":
+                    with zipfile.ZipFile(path) as archive:
+                        raw = archive.read("people.json")
+                self.assertNotIn(ANA.encode(), raw, path.name)
+                self.assertNotIn(emails.fingerprint(ANA, store.email_salt()).encode(), raw, path.name)
+                if path.suffix == ".zip" or path.name == "people.20260101-000000.json":
+                    self.assertIn(BEN.encode(), raw, path.name)  # only what was forgotten goes
+            # Replacing an address forgets the old one too.
+            app.save_person({"person": {"id": "ben", "first_name": "Ben", "last_name": "Cole", "email": "ben.new@example.org"}})
+            for path in store.backups_dir.glob("people.*.json"):
+                self.assertNotIn(BEN.encode(), path.read_bytes(), path.name)

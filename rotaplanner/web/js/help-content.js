@@ -22,7 +22,7 @@ export const SCREENS = {
     tip: 'Paste the replies of the form, check the names found, and read the comments. No reply means available.',
     points: [
       'Import replies: paste the whole sheet of the form, or choose its file. Nothing changes before you save.',
-      'With an e-mail column, replies are recognised by address even when the name is typed differently. Addresses are not kept, only a fingerprint.',
+      'With an e-mail column, replies are recognised by address even when the name is typed differently. A new address can be kept with the person (ticked “Keep it”), to send them their schedule.',
       'Click a person in the table to change their days by hand (M, A, E = morning, afternoon, evening).',
       'Tick a comment once you have dealt with it. Comments are deleted when the month is over.',
       'Use “No reply” to see who to remind, and Copy names for the reminder.',
@@ -246,8 +246,8 @@ export const QUESTIONS = [
     a: 'Everything keeps working. If this computer has the pen, just go on: your changes are sent when the connection is back. Without the pen you can look; “Work offline anyway” lets you change things knowingly, and if someone else changed the same month or list meanwhile, you are asked which to keep.' },
   { q: 'Several computers changed the same thing', go: 'settings', find: 'conflict both changed choose keep version sync',
     a: 'It only happens after working offline or taking over. Synchronise shows what differs and asks which version to keep: this computer’s or another’s. Nothing is mixed, and the choice then reaches every computer by itself. This computer keeps a copy of its data before it changes (backups/before-choice-…).' },
-  { q: 'Are e-mail addresses kept?', go: 'people', find: 'email address mail privacy fingerprint recognise reply',
-    a: 'No. When you type an address on a card or import one, the program keeps only a fingerprint: it can recognise the same address in the form’s replies, but the address cannot be read back from it. Someone holding the data who guesses an address could check the guess, nothing more. “Forget it” on the card removes it.' },
+  { q: 'Are e-mail addresses kept?', go: 'people', find: 'email address mail privacy fingerprint recognise reply forget delete',
+    a: 'Yes, when you choose: typed in a person’s card, or ticked “Keep it” when importing people or availability replies. They are used to send each person their schedule, and to recognise their replies to the form. They are kept with the people (so also in a backup copy and, sealed, for your other computers), never printed or exported. “Forget it” on the card removes an address, also from the earlier copies kept on this computer. Data from an older version may know an address only by a fingerprint: it is recognised in the replies, and kept when you give it again.' },
 ];
 
 export const SHORTCUTS = [

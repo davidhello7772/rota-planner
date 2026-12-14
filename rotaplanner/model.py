@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import date, timedelta
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 PERIODS = ("morning", "afternoon", "evening")
 ANYTIME = "anytime"
@@ -386,8 +386,14 @@ class Person(Record):
     never: List[NeverRule] = field(default_factory=list)
     avoid_task_ids: List[str] = field(default_factory=list)
     note: str = ""
+    email: str = ""
+    """Their e-mail address, kept to send them their schedule (``emails.py``): in
+    ``people.json`` only (so also in a backup copy and the sealed sync file), never
+    in a month, a printout, an export or a log."""
     email_fp: str = ""
-    """One-way fingerprint of their e-mail address (``emails.py``); never the address."""
+    """One-way fingerprint of their e-mail address (``emails.py``), to recognise their
+    replies to the availability form; set with ``email``, or alone for an address
+    known so far only by its fingerprint."""
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]):

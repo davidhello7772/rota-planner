@@ -1,17 +1,21 @@
-"""Recognising people by their e-mail address without keeping it.
+"""E-mail addresses: kept to send each person their schedule, and recognised by a fingerprint.
 
-Only a one-way fingerprint of the address is kept (``Person.email_fp``): a
+**The address** (``Person.email``) is kept in ``people.json`` only, so it also
+travels in a backup copy and in the sealed sync file to the other computers. It
+is used to send a person their schedule (``mail.py``), shown in their card on the
+People screen and in the e-mail windows, and nowhere else: never in a month, a
+printout, an export, a version or a log. Forgetting it (or replacing it) also
+removes it from the earlier copies of ``people.json`` kept in ``backups/``
+(``Store._write``, ``scrub``).
+
+**The fingerprint** (``Person.email_fp``) is a one-way digest of the address: a
 slow hash (PBKDF2-SHA256, present in every Python build, unlike scrypt) of the
-address, lower-cased, with a random salt of the installation. Each
-fingerprint names its salt (a short tag), so one made with another salt is
-never stored where it could not match. The address itself cannot be read
-back from it, nor used to write to anyone. When the availability form's replies come in with their
-e-mail column, each address is turned into a fingerprint and compared; the
-address is then dropped, never saved, logged or sent to the screen.
-
-Limit, said plainly in the help: someone who holds the data folder and
-guesses an address can check the guess. The slow hash makes trying many
-guesses costly; it does not make one guess impossible.
+address, lower-cased, with a random salt of the installation. It is set with
+the address, and recognises the replies to the availability form whatever the
+name typed. Before addresses were kept, only fingerprints were: a person may
+still have one without an address, until the address is given again (then it is
+recognised, and kept). Each fingerprint names its salt (a short tag), so one
+made with another salt is never stored where it could not match.
 
 The salt lives in ``people.json`` (``Store.email_salt``), so it always travels
 with the fingerprints made with it (moving to another computer, sync).
@@ -21,7 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from .model import Person
 
@@ -62,22 +66,30 @@ def owners(people: List[Person]) -> Dict[str, str]:
     return {p.email_fp: p.id for p in people if p.email_fp}
 
 
-def remember(people: List[Person], person_id: str, value: str, salt: bytes) -> bool:
-    """Keep ``value`` as the person's address; an address belongs to one person only.
-    A fingerprint made with another salt (the people were replaced meanwhile) is
-    refused: it could never match. Returns whether anything changed."""
-    if not valid(value, salt):
+def remember(people: List[Person], person_id: str, address: str, salt: bytes) -> bool:
+    """Keep ``address`` as the person's, with its fingerprint; an address belongs to
+    one person only (anyone else who had it loses it). Returns whether anything changed."""
+    text = normalise(address)
+    if not text or not salt:
         return False
     person: Optional[Person] = next((p for p in people if p.id == person_id), None)
     if person is None:
         return False
+    value = fingerprint(text, salt)
     changed = False
     for other in people:
-        if other is not person and other.email_fp == value:
-            other.email_fp, changed = "", True
-    if person.email_fp != value:
-        person.email_fp, changed = value, True
+        if other is not person and (other.email == text or other.email_fp == value):
+            other.email, other.email_fp, changed = "", "", True
+    if (person.email, person.email_fp) != (text, value):
+        person.email, person.email_fp, changed = text, value, True
     return changed
+
+
+def forget(person: Person) -> bool:
+    """Forget the person's address and its fingerprint. Returns whether they had one."""
+    had = bool(person.email or person.email_fp)
+    person.email, person.email_fp = "", ""
+    return had
 
 
 def status(person: Optional[Person], value: str, owner: Optional[str]) -> str:
@@ -93,13 +105,53 @@ def status(person: Optional[Person], value: str, owner: Optional[str]) -> str:
     return "changed" if person.email_fp else "new"
 
 
-def remember_by_default(state: str) -> bool:
-    """Only a first address, known to nobody, is remembered without asking."""
-    return state == "new"
+def remember_by_default(state: str, person: Optional[Person] = None) -> bool:
+    """Kept without asking: a first address, known to nobody; or the address of
+    someone known so far by its fingerprint only (it is theirs, and recognised)."""
+    return state == "new" or (state == "recognised" and person is not None and not person.email)
 
 
 def public(person: Person) -> dict:
-    """A person as the screens get them: whether an address is known, never its fingerprint."""
+    """A person as the screens get them: their address, never its fingerprint
+    (``fingerprint_only``: an address is recognised, but not kept yet)."""
     data = person.to_dict()
-    data["has_email"] = bool(data.pop("email_fp", ""))
+    fp = data.pop("email_fp", "")
+    data["has_email"] = bool(person.email)
+    data["fingerprint_only"] = bool(fp) and not person.email
     return data
+
+
+# --------------------------------------------------------------------------
+# people.json documents (backups): what was forgotten goes from them too
+# --------------------------------------------------------------------------
+
+
+def addresses_in(document: Dict[str, Any]) -> Set[str]:
+    """The addresses kept in a ``people.json`` document."""
+    found = set()
+    for item in document.get("people") or []:
+        if isinstance(item, dict):
+            text = normalise(str(item.get("email") or ""))
+            if text:
+                found.add(text)
+    return found
+
+
+def scrub(document: Dict[str, Any], gone: Set[str]) -> bool:
+    """Take the addresses ``gone``, and their fingerprints, out of a ``people.json``
+    document (a backup of it). Returns whether anything changed."""
+    salt = document.get("email_salt")
+    try:
+        prints = {fingerprint(a, bytes.fromhex(salt)) for a in gone} if isinstance(salt, str) and len(salt) == 32 else set()
+    except ValueError:
+        prints = set()
+    changed = False
+    for item in document.get("people") or []:
+        if not isinstance(item, dict):
+            continue
+        if normalise(str(item.get("email") or "")) in gone or (item.get("email_fp") and item.get("email_fp") in prints):
+            for key in ("email", "email_fp"):
+                if item.get(key):
+                    item[key] = ""
+                    changed = True
+    return changed

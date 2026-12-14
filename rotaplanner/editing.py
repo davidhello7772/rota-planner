@@ -122,8 +122,8 @@ def rota_name(first: str, last: str, taken: Iterable[str]) -> str:
 def save_person(people: List[Person], catalog: Catalog, data: Json, salt: bytes = b"") -> Person:
     """Create (no ``id``) or update a person from form data.
 
-    ``email`` (optional) is turned into its fingerprint and dropped;
-    ``forget_email`` removes the one known.
+    ``email`` (optional) is kept, with its fingerprint (``emails.py``); left
+    empty, the one known stays; ``forget_email`` removes it.
     """
     refuse_older_page(data, "target_hours", "target_hours_per_week")
     existing = next((p for p in people if p.id == data.get("id")), None) if data.get("id") else None
@@ -151,21 +151,21 @@ def save_person(people: List[Person], catalog: Catalog, data: Json, salt: bytes 
             rating = int(number({"v": value}, "v", 1, 5, "A preference"))
             preferences[area_id] = rating
 
-    address = str(data.get("email") or "").strip()
+    address = emails.normalise(str(data.get("email") or ""))
     email_fp = ""
-    if address:
+    if str(data.get("email") or "").strip():
         email_fp = emails.fingerprint(address, salt) if salt else ""
         if not email_fp:
             raise ValueError("This e-mail address does not look right.")
-        holder = next((p for p in others if p.email_fp == email_fp), None)
+        holder = next((p for p in others if p.email == address or p.email_fp == email_fp), None)
         if holder is not None:
             raise ValueError(f"This e-mail address is already known for {holder.name}.")
 
     person = existing or Person(id=new_id("person"), name=name)
     if email_fp:
-        person.email_fp = email_fp
+        person.email, person.email_fp = address, email_fp
     elif data.get("forget_email"):
-        person.email_fp = ""
+        emails.forget(person)
     person.name = name
     person.first_name, person.last_name = first, last
     person.resident = bool(data.get("resident", True))

@@ -17,10 +17,11 @@ test connection has worked. Until then nothing here ever connects anywhere.
   and kept like the app password; it never travels otherwise. With several computers set up it
   is worked out from the sync key (``Sync.mail_link``), so one script serves
   them all.
-- **Addresses are never stored.** The coordinator gives a list of names and
-  addresses when sending; each address is recognised by its fingerprint
-  (``emails.py``), kept in memory for the time of the sending, then dropped.
-  Only who was e-mailed for which version is recorded (``Month.mailed``).
+- **Addresses** are kept with the people only when the coordinator chooses
+  (``emails.py``). The coordinator gives a list of names and addresses when
+  sending; each address is recognised by its fingerprint, else by the name,
+  and those ticked "Remember" are kept with their person. Who was e-mailed for
+  which version is recorded in the month (``Month.mailed``), never an address.
 """
 
 from __future__ import annotations
@@ -179,7 +180,7 @@ def preview(entries: List[Entry], people: List[Person], shifts: Dict[str, List[A
             # Sent by default when the address is theirs, or the name is exactly theirs.
             "send": match in ("recognised", "name") and not duplicate,
             "email_status": emails.status(person, value, owner),
-            "remember": emails.remember_by_default(emails.status(person, value, owner)),
+            "remember": emails.remember_by_default(emails.status(person, value, owner), person),
         })
     with_shifts = [p for p in candidates if shifts.get(p.id)]
     return {

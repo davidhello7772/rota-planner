@@ -57,33 +57,12 @@ def _documents(store: Store) -> Dict[str, Json]:
 def scrub_safety_copies(store: Store) -> int:
     """Remove availability comments from the copies kept before imports
     (older versions of the program kept them there). Returns how many were rewritten."""
-    rewritten = 0
-    for path in sorted(store.backups_dir.glob("before-*.zip")):  # before-import-…, before-sync-…
-        try:
-            with zipfile.ZipFile(path) as archive:
-                contents = {name: archive.read(name) for name in archive.namelist()}
-        except (OSError, zipfile.BadZipFile):
-            continue
-        changed = False
-        for name, raw in contents.items():
-            if not MONTH_NAME.match(name) and name != MANIFEST:
-                continue
-            try:
-                document = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
-                continue
-            touched = scrub_comments(document) if name != MANIFEST else bool(document.pop("comments", False))
-            if touched:
-                contents[name] = json.dumps(document, ensure_ascii=False, indent=1).encode("utf-8")
-                changed = True
-        if changed:
-            temporary = path.with_name(path.name + ".tmp")
-            with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
-                for name, raw in contents.items():
-                    archive.writestr(name, raw)
-            temporary.replace(path)
-            rewritten += 1
-    return rewritten
+    def scrub(name: str, document: Json) -> bool:
+        if name == MANIFEST:
+            return bool(document.pop("comments", False))
+        return bool(MONTH_NAME.match(name)) and scrub_comments(document)
+
+    return store.rewrite_safety_copies(scrub)
 
 
 def months_in(documents: Dict[str, Json]) -> List[str]:

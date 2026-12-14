@@ -86,19 +86,22 @@ export function editPerson(person) {
   const first = textInput(p.first_name, { autofocus: true, autocomplete: 'off' });
   const last = textInput(p.last_name, { autocomplete: 'off' });
   const rota = textInput(p.name, { placeholder: 'First name and initial, e.g. Quinn J.', autocomplete: 'off' });
-  // Write-only: the address is turned into a fingerprint by the program and never shown again.
-  const email = textInput('', { type: 'email', autocomplete: 'off',
-    placeholder: p.has_email ? 'Known · type a new one to replace it' : 'name@example.org' });
+  // The address is kept to send them their schedule (emails.py); a person known so far
+  // by a fingerprint only is recognised in form replies until it is typed here.
+  const email = textInput(p.email || '', { type: 'email', autocomplete: 'off', spellcheck: false,
+    placeholder: p.fingerprint_only ? 'Known only as a fingerprint · type it to keep it' : 'name@example.org' });
   let forgetEmail = false;
   const emailState = h('span', { class: 'field-hint' });
   const forgetButton = h('button', { class: 'btn small ghost', type: 'button', onclick: () => {
     forgetEmail = true;
-    emailState.textContent = 'The address will be forgotten when you save.';
+    email.value = '';
+    emailState.textContent = 'The address will be forgotten when you save, also from the earlier copies kept on this computer.';
     forgetButton.hidden = true;
   } }, 'Forget it');
-  emailState.textContent = p.has_email ? 'An address is known (only as a fingerprint, it cannot be read back).'
-    : 'Not kept: only a fingerprint, to recognise their replies to the availability form.';
-  forgetButton.hidden = !p.has_email;
+  emailState.textContent = p.fingerprint_only
+    ? 'Their replies to the availability form are recognised, but the address is not kept yet: type it to send them their schedule.'
+    : 'Kept to send them their schedule and recognise their form replies: on this computer and your other computers, never printed.';
+  forgetButton.hidden = !(p.has_email || p.fingerprint_only);
   const resident = toggle('Resident (lives at the centre)', p.resident);
   const active = toggle('On the rota', p.active);
   // Says what they do, never why (the card is read by everyone who uses the program).
@@ -133,7 +136,7 @@ export function editPerson(person) {
       max_hours_per_day: maxDay.value, max_tasks_per_day: tasksDay.value, max_shifts_per_week: shiftsWeek.value,
       never: never.getValue(),
       avoid_task_ids: avoid.getValue(), preferences: prefs.getValue(), note: note.value,
-      email: email.value, forget_email: forgetEmail,
+      email: email.value, forget_email: forgetEmail || Boolean(p.has_email && !email.value.trim()),
     };
     try {
       await saveSetup('people/save', { person: data }, { message: `${data.name || data.first_name} saved` });
@@ -187,18 +190,19 @@ function importPeople() {
   const result = h('div', { class: 'import-result' });
   let rows = [];
 
-  // E-mail of someone already in the list: remember it, or keep the one known.
+  // E-mail of someone already in the list: keep it, or keep the one known.
   const emailCell = (row) => {
     if (row.email_invalid) return h('span', { class: 'warn-text' }, 'Not an address');
-    if (!row.email_fp) return h('span', { class: 'faint' }, '—');
+    if (!row.email) return h('span', { class: 'faint' }, '—');
+    const address = h('span', { class: 'muted' }, `${row.email} `);
     const owner = row.email_owner ? h('span', { class: 'warn-text' }, ` Already known for ${row.email_owner}`) : null;
-    if (row.status !== 'exists') return h('span', {}, row.email_owner ? '' : 'Will be recognised', owner);
-    if (row.email_status === 'recognised') return h('span', { class: 'faint' }, 'Same as known');
+    if (row.status !== 'exists') return h('span', {}, address, row.email_owner ? '' : 'Will be kept', owner);
+    if (row.email_status === 'recognised') return h('span', { class: 'faint' }, address, row.remember_email ? 'Recognised · will be kept' : 'Same as known');
     const choice = h('select', { class: 'select', 'aria-label': `E-mail of ${row.name}`,
       onchange: (e) => { row.remember_email = e.target.value === 'remember'; } },
-    h('option', { value: 'remember', selected: row.remember_email }, row.email_status === 'new' ? 'Remember it' : 'Remember the new one'),
+    h('option', { value: 'remember', selected: row.remember_email }, row.email_status === 'new' ? 'Keep it' : 'Keep the new one'),
     h('option', { value: 'keep', selected: !row.remember_email }, row.email_status === 'new' ? 'Do not keep' : 'Keep the one known'));
-    return h('span', {}, row.email_status === 'changed' ? h('span', { class: 'warn-text' }, 'Different from the one known ') : null, choice, owner);
+    return h('span', {}, address, row.email_status === 'changed' ? h('span', { class: 'warn-text' }, 'Different from the one known ') : null, choice, owner);
   };
 
   const showPreview = (preview) => {
@@ -209,7 +213,7 @@ function importPeople() {
       h('p', { class: 'muted' }, `${c.new} new · ${c.duplicate} to check · ${c.exists} already in the list${c.invalid ? ` · ${c.invalid} without a name` : ''}`),
       h('table', { class: 'table compact' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Add'), h('th', {}, 'Name on the rota'), h('th', {}, 'Full name'), h('th', {}, 'Status'),
-          preview.rows.some((r) => r.email_fp || r.email_invalid) ? h('th', {}, 'E-mail') : null)),
+          preview.rows.some((r) => r.email || r.email_invalid) ? h('th', {}, 'E-mail') : null)),
         h('tbody', {}, rows.map((row) => h('tr', {},
           h('td', {}, h('input', { type: 'checkbox', checked: row.keep, disabled: row.status === 'exists' || row.status === 'invalid',
             'aria-label': `Add ${row.name}`, onchange: (e) => { row.keep = e.target.checked; } })),
@@ -217,7 +221,7 @@ function importPeople() {
           h('td', {}, `${row.first_name} ${row.last_name}`.trim()),
           h('td', {}, badge(row.match ? `${STATUS_WORDS[row.status]} ${row.match}` : STATUS_WORDS[row.status],
             { new: 'ok', exists: '', duplicate: 'warn', invalid: 'bad' }[row.status])),
-          preview.rows.some((r) => r.email_fp || r.email_invalid) ? h('td', {}, emailCell(row)) : null)))));
+          preview.rows.some((r) => r.email || r.email_invalid) ? h('td', {}, emailCell(row)) : null)))));
     addButton.disabled = false;
   };
 
@@ -241,7 +245,7 @@ function importPeople() {
       const done = await saveSetup('people/import/apply', { rows: chosen });
       dialog.close();
       setSession({ directory: { ...state.session.directory, filter: 'all', query: '' } });
-      const remembered = done.remembered ? ` ${done.remembered} e-mail address${done.remembered > 1 ? 'es' : ''} remembered.` : '';
+      const remembered = done.remembered ? ` ${done.remembered} e-mail address${done.remembered > 1 ? 'es' : ''} kept.` : '';
       toast(done.added ? `${done.added} people added. Tick their skills in the skills grid.${remembered}` : `Nobody added.${remembered}`);
     } catch (error) {
       formError(result, errorText(error));

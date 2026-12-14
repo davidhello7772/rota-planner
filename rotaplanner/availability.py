@@ -7,8 +7,9 @@ matches each reply to a person, flagging doubtful matches; ``apply`` saves
 the replies the coordinator confirmed.
 
 A reply is matched first by its e-mail address, compared through its
-fingerprint (``emails.py``), then by the name typed. The address itself is
-never kept: only its fingerprint goes into the preview.
+fingerprint (``emails.py``), then by the name typed. The address is kept for
+the person only when the coordinator chooses to (``remember_email``, decided
+here by default), in the people's list: never in the month.
 """
 
 from __future__ import annotations
@@ -156,7 +157,8 @@ def preview(month: Month, people: List[Person], text: str = "", file_bytes: byte
             return raw[index].strip() if index is not None and index < len(raw) else ""
 
         name = cell("name")
-        email_fp = emails.fingerprint(cell("email"), salt) if salt and "email" in cols else ""
+        address = emails.normalise(cell("email")) if "email" in cols else ""
+        email_fp = emails.fingerprint(address, salt) if salt and address else ""
         if not name and not email_fp:
             continue
         unavailable, mismatches = [], 0
@@ -166,12 +168,13 @@ def preview(month: Month, people: List[Person], text: str = "", file_bytes: byte
             unavailable += [availability_key(date(month.year, month.month, d).isoformat(), period) for d in days]
         person_id, match, suggestions = _match_reply(name, email_fp, candidates, by_email)
         owner = by_email.get(email_fp) if email_fp else None
-        email_state = emails.status(next((p for p in candidates if p.id == person_id), None), email_fp, owner)
+        person = next((p for p in candidates if p.id == person_id), None)
+        email_state = emails.status(person, email_fp, owner)
         row = {
             "name": name or "(no name)", "person_id": person_id, "match": match, "suggestions": suggestions,
-            # The address is not sent: its fingerprint, and who it already belongs to.
-            "email_fp": email_fp, "email_owner": owner,
-            "email_status": email_state, "remember_email": emails.remember_by_default(email_state),
+            # The address (kept only if the coordinator says so, when saving), and who it already belongs to.
+            "email": address if email_fp else "", "email_owner": owner,
+            "email_status": email_state, "remember_email": emails.remember_by_default(email_state, person),
             "unavailable": sorted(unavailable), "comment": cell("comment"), "sent": cell("timestamp"),
             "weekday_mismatches": mismatches, "replaced": False,
         }
@@ -292,7 +295,7 @@ def summary(month: Month, people: List[Person]) -> Json:
         "people": [
             {
                 "id": p.id, "name": p.name, "full": f"{p.first_name} {p.last_name}".strip() or p.name,
-                "has_email": bool(p.email_fp),
+                "has_email": bool(p.email or p.email_fp),
                 "replied": p.id in replies and replies[p.id].responded,
                 "unavailable": replies[p.id].unavailable if p.id in replies else [],
                 "comment": replies[p.id].comment if p.id in replies else "",

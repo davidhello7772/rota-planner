@@ -11,7 +11,7 @@ from __future__ import annotations
 import random
 from typing import Dict, List, Optional, Tuple
 
-from . import editing, month_setup
+from . import editing, emails, month_setup
 from . import eligibility as rules
 from .model import (
     WEEKDAY_KEYS,
@@ -527,6 +527,12 @@ def build_demo(store: Store) -> None:
     settings.print_templates.append(PrintTemplate(id="print-food", name="Kitchen + Dining room + Cafe", size="a3",
                                                   area_ids=["area-kitchen", "area-dining", "area-cafe"]))
     store.save_catalog(catalog)
+    # Invented addresses (example.org), to send schedules from: most of the people on the
+    # rota have one, a few have none, so the screens show both.
+    salt = store.email_salt()
+    for index, person in enumerate(people):
+        if person.active and index % 10 != 9:
+            emails.remember(people, person.id, f"{person.first_name}.{person.last_name}@example.org".lower(), salt)
     store.save_people(people)
     store.save_settings(settings)
     store.save_month(demo_month(catalog, people, settings, rng))

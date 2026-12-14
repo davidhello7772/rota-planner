@@ -13,7 +13,7 @@ checks.py         state of each assignment (ok, warning, conflict, forced, guest
 months.py         regular week, assign, one-day changes
 month_setup.py    new month from the previous one; events, closures, notes; hours overview
 availability.py   reading the availability form's replies, matching by e-mail fingerprint then name
-emails.py         e-mail addresses kept only as one-way fingerprints
+emails.py         e-mail addresses: kept with the people, recognised by a one-way fingerprint
 sync.py           several computers kept in step through a meeting place (one sealed file each), the pen
 places.py         the meeting place: a shared folder, a WebDAV server or Google Drive (through a script)
 appscript.py      the coordinator's own Google script: signed calls, the one redirection followed; scripts/ holds what they paste
@@ -198,11 +198,18 @@ over (or on request), from the month file, its backups and the undo history
 (`App.forget_comments`, through `History.scrub`: the snapshots are packed), and the sync file is rewritten at once. PDFs are made
 by a local browser on a temporary file that is removed afterwards.
 
-E-mail addresses are never stored (`emails.py`): an address read from a card
-or an import becomes a slow one-way fingerprint (PBKDF2 with a random salt
-kept in `people.json`), and the address is dropped. The screens only learn
-whether an address is known. Someone holding the data folder could check a
-guessed address; nobody can read one back.
+E-mail addresses are kept only to send each person their schedule
+(`emails.py`): `Person.email`, in `people.json`, so also in a backup copy and
+the sealed sync file. An address is kept only when the coordinator chose it
+(typed in the person's card, "Keep" ticked in an import or a sending). It never
+goes into a month, a printout, an export, a version or the undo history. Beside
+it, a slow one-way fingerprint (PBKDF2 with a random salt kept in
+`people.json`) recognises the replies to the availability form; older data
+may hold a fingerprint only, and the address is kept when it is next given
+(it is recognised). When `people.json` is written without an address it held
+(forgotten, replaced, its person deleted; by a screen or by sync),
+`Store._write` takes that address out of the earlier copies of `people.json`
+and of the copies kept before an import (`emails.scrub`).
 
 ## E-mailing schedules (`mail.py`, optional)
 

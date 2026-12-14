@@ -148,7 +148,7 @@ class MailTest(unittest.TestCase):
     def test_preview_recognises_by_fingerprint_then_name_and_shows_no_address(self):
         self.set_up_account()
         salt = self.app.store.email_salt()
-        emails.remember(self.app.people, "ana", emails.fingerprint("ana.berg@example.org", salt), salt)
+        emails.remember(self.app.people, "ana", "ana.berg@example.org", salt)
         preview = self.app.mail_preview("2026-12", {"text": LIST + "\nAna again\tana.berg@example.org"})
         found = {r["name"]: (r["person_id"], r["match"], r["send"], r["remember"]) for r in preview["rows"]}
         self.assertEqual(found["Ana Berg"], ("ana", "recognised", True, False))
@@ -163,7 +163,7 @@ class MailTest(unittest.TestCase):
     def test_a_known_address_wins_over_a_name(self):
         self.set_up_account()
         salt = self.app.store.email_salt()
-        emails.remember(self.app.people, "ana", emails.fingerprint("ana.berg@example.org", salt), salt)
+        emails.remember(self.app.people, "ana", "ana.berg@example.org", salt)
         rows = self.app.mail_preview("2026-12", {"text": "Ana Berg\tana.old@example.org\nAnita\tana.berg@example.org"})["rows"]
         self.assertEqual([(r["match"], r["send"]) for r in rows], [("duplicate", False), ("recognised", True)])
 
@@ -206,11 +206,11 @@ class MailTest(unittest.TestCase):
         calendar = calendar.decode("utf-8") if isinstance(calendar, bytes) else calendar
         self.assertIn("METHOD:PUBLISH", calendar)
         self.assertEqual(calendar.count("BEGIN:VEVENT"), 2)
-        # Who was e-mailed is remembered (for version 0, a draft); Ben's address as a fingerprint, since it was his first.
+        # Who was e-mailed is remembered (for version 0, a draft); Ben's address kept, since it was his first.
         self.assertEqual(self.app.month("2026-12").mailed, {"ana": 0, "ben": 0})
-        self.assertTrue(next(p for p in self.app.people if p.id == "ben").email_fp)
+        self.assertEqual(next(p for p in self.app.people if p.id == "ben").email, "ben.cole@example.org")
 
-    def test_no_address_is_kept_anywhere(self):
+    def test_addresses_are_kept_with_the_people_only(self):
         self.set_up_account()
         preview = self.app.mail_preview("2026-12", {"text": LIST})
         answers = [preview, self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview)}), wait_done(self.app),
@@ -220,8 +220,8 @@ class MailTest(unittest.TestCase):
                 self.assertNotIn(whole, json.dumps(answer))
         for answer in answers[1:]:
             self.assertNotIn("example.org", json.dumps(answer))
-        for path in self.root.rglob("*"):
-            if path.is_file():
+        for path in self.root.rglob("*"):  # those ticked "Remember" are with the people, nowhere else
+            if path.is_file() and not path.name.startswith("people."):
                 self.assertNotIn(b"example.org", path.read_bytes(), path.name)
 
     def test_only_changed_and_only_not_yet_emailed(self):
@@ -405,13 +405,13 @@ class ScriptMailTest(unittest.TestCase):
         self.assertNotIn(self.google.key.encode(), b"".join(r[3] for r in self.google.requests))
         self.assertEqual(set(self.google.hosts), {"script.google.com", "script.googleusercontent.com"})
 
-    def test_no_address_is_kept_anywhere(self):
+    def test_addresses_are_kept_with_the_people_only(self):
         self.set_up_script()
         status = self.send()
         for answer in (status, self.app.mail_info(), self.app.month_view("2026-12")):
             self.assertNotIn("example.org", json.dumps(answer))
         for path in self.root.rglob("*"):
-            if path.is_file():
+            if path.is_file() and not path.name.startswith("people."):
                 self.assertNotIn(b"example.org", path.read_bytes(), path.name)
 
     def test_a_refused_address_does_not_stop_the_others(self):

@@ -517,7 +517,7 @@ class OlderFilesTest(unittest.TestCase):
 
         from rotaplanner.model import SCHEMA_VERSION, Person
         from rotaplanner.store import Store, StoreError, migrate
-        self.assertEqual(SCHEMA_VERSION, 7)
+        self.assertEqual(SCHEMA_VERSION, 8)
         document = {"schema_version": 4, "people": [{"id": "ana", "name": "Ana B.", "max_tasks_per_day": 1}]}
         migrated = migrate(json.loads(json.dumps(document)))
         self.assertEqual(migrated, dict(document, schema_version=SCHEMA_VERSION))  # nothing else changes
@@ -619,7 +619,7 @@ class OlderFilesTest(unittest.TestCase):
             store.save_catalog(catalog)
             saved = json.loads((Path(tmp) / "months" / "2026-12.json").read_text())
             saved_catalog = json.loads((Path(tmp) / "catalog.json").read_text())
-            self.assertEqual((saved["schema_version"], saved["events"][0]["needs"]), (7, {"lunch": 4}))
+            self.assertEqual((saved["schema_version"], saved["events"][0]["needs"]), (SCHEMA_VERSION, {"lunch": 4}))
             self.assertEqual(store.load_month("2026-12").events[0].needs, {"lunch": 4})
             self.assertEqual(store.load_catalog().event_types[0].needs, {"lunch": 0})
         # What a program still at format 6 does with them: refuse, rather than drop the numbers when saving.
@@ -629,6 +629,36 @@ class OlderFilesTest(unittest.TestCase):
             for older in (saved, saved_catalog):
                 with self.assertRaises(StoreError):
                     migrate(dict(older))
+        finally:
+            store_module.SCHEMA_VERSION = original
+
+
+    def test_format_7_people_have_no_address_and_older_programs_refuse_format_8(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        import rotaplanner.store as store_module
+        from rotaplanner.model import SCHEMA_VERSION, Person
+        from rotaplanner.store import Store, StoreError, migrate
+        document = {"schema_version": 7, "people": [{"id": "ana", "name": "Ana B.", "email_fp": ""}]}
+        migrated = migrate(json.loads(json.dumps(document)))
+        self.assertEqual(migrated, dict(document, schema_version=SCHEMA_VERSION))  # nothing else changes
+        self.assertEqual(Person.from_dict(migrated["people"][0]).email, "")
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp))
+            ana = h.people()[0]
+            ana.email = "ana@example.org"
+            store.save_people([ana])
+            saved = json.loads((Path(tmp) / "people.json").read_text())
+            self.assertEqual((saved["schema_version"], saved["people"][0]["email"]), (8, "ana@example.org"))
+            self.assertEqual(store.load_people()[0].email, "ana@example.org")
+        # What a program still at format 7 does with it: refuse, rather than drop the address when saving.
+        original = store_module.SCHEMA_VERSION
+        store_module.SCHEMA_VERSION = 7
+        try:
+            with self.assertRaises(StoreError):
+                migrate(dict(saved))
         finally:
             store_module.SCHEMA_VERSION = original
 

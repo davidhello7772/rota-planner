@@ -4,10 +4,10 @@
 person, someone already in the list, or possibly a duplicate (a very close
 name). Nothing changes until ``apply`` is called with the lines to keep.
 
-An e-mail column is turned into fingerprints (``emails.py``) as soon as it is
-read: the addresses themselves are neither returned nor kept. For someone
-already in the list, the preview says whether the address is new, the same,
-or different from the one known, so the coordinator chooses to remember it.
+An e-mail column gives each person's address (``emails.py``): kept for a new
+person, unless someone else already has it. For someone already in the list,
+the preview says whether the address is new, the same, or different from the
+one known, so the coordinator chooses to keep it.
 """
 
 from __future__ import annotations
@@ -137,10 +137,14 @@ def preview(people: List[Person], catalog: Catalog, text: str = "", file_bytes: 
     else:
         table = _table_from_text(text)
     rows = _rows(table, catalog.skills)
+    prints = {}
     for row in rows:
-        address = row.pop("email", "")
-        row["email_fp"] = emails.fingerprint(address, salt) if address and salt else ""
-        row["email_invalid"] = bool(address) and not row["email_fp"]
+        given = row.pop("email", "")
+        row["email"] = emails.normalise(given)
+        prints[id(row)] = emails.fingerprint(row["email"], salt) if row["email"] and salt else ""
+        row["email_invalid"] = bool(given) and not prints[id(row)]
+        if row["email_invalid"]:
+            row["email"] = ""
     owners = emails.owners(people)
     names_by_id = {p.id: p.name for p in people}
 
@@ -155,11 +159,12 @@ def preview(people: List[Person], catalog: Catalog, text: str = "", file_bytes: 
             continue
         row["name"] = row["name"] or rota_name(row["first_name"], row["last_name"], names)
         same = full_names.get(full) or rota_names.get(_norm(row["name"]))
-        owner = owners.get(row["email_fp"]) if row["email_fp"] else None
+        value = prints[id(row)]
+        owner = owners.get(value) if value else None
         if same:
-            state = emails.status(same, row["email_fp"], owner)
+            state = emails.status(same, value, owner)
             result.append({**row, "status": "exists", "match": same.name, "person_id": same.id, "email_status": state,
-                           "remember_email": emails.remember_by_default(state),
+                           "remember_email": emails.remember_by_default(state, same),
                            "email_owner": names_by_id.get(owner) if state == "other" else None})
             continue
         row["email_owner"] = names_by_id.get(owner) if owner else None
@@ -177,7 +182,7 @@ def preview(people: List[Person], catalog: Catalog, text: str = "", file_bytes: 
 def remember_emails(people: List[Person], rows: List[Json], salt: bytes) -> int:
     """For people already in the list: keep the addresses the coordinator chose to remember."""
     known = {p.id for p in people}
-    return sum(emails.remember(people, str(row.get("person_id")), row.get("email_fp"), salt)
+    return sum(emails.remember(people, str(row.get("person_id")), str(row.get("email") or ""), salt)
                for row in rows[:MAX_ROWS]
                if row.get("status") == "exists" and row.get("remember_email") and row.get("person_id") in known)
 
@@ -204,9 +209,10 @@ def apply(people: List[Person], catalog: Catalog, rows: List[Json], salt: bytes 
             resident=bool(row.get("resident", True)), active=bool(row.get("active", True)),
             skills=[s for s in row.get("skills") or [] if s in skill_ids],
         )
-        email_fp = row.get("email_fp")
-        if salt and emails.valid(email_fp, salt) and email_fp not in emails.owners(people):  # one person per address
-            person.email_fp = email_fp
+        address = emails.normalise(str(row.get("email") or ""))
+        value = emails.fingerprint(address, salt) if address and salt else ""
         people.append(person)
+        if value and value not in emails.owners(people):  # one person per address: never taken from someone
+            emails.remember(people, person.id, address, salt)
         added.append(person)
     return added

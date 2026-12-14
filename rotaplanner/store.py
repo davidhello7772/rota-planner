@@ -12,12 +12,15 @@ import os
 import re
 import secrets
 import time
+import zipfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
+from . import emails
 from .model import SCHEMA_VERSION, Catalog, ConfigTemplate, Month, Person, Settings
 
 MONTH_ID = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+PEOPLE_FILE = "people.json"
 BACKUPS_KEPT_PER_FILE = 30
 BACKUP_MIN_INTERVAL_SECONDS = 10 * 60
 
@@ -108,6 +111,15 @@ def _event_numbers_older_programs_would_drop(document: Dict[str, Any]) -> Dict[s
     return document
 
 
+def _email_older_programs_would_drop(document: Dict[str, Any]) -> Dict[str, Any]:
+    """Format 7 → 8: nothing to transform. People now carry their e-mail
+    address (``Person.email``, to send them their schedule): an older program
+    would silently drop it when saving the people, so with a higher number it
+    refuses the newer files instead, on a second computer not yet updated for
+    example."""
+    return document
+
+
 MIGRATIONS: Dict[int, Migration] = {
     1: _tasks_get_periods,
     2: _events_decide_main_rota,
@@ -115,6 +127,7 @@ MIGRATIONS: Dict[int, Migration] = {
     4: _weekly_limit_older_programs_would_drop,
     5: _weekly_targets_older_programs_would_drop,
     6: _event_numbers_older_programs_would_drop,
+    7: _email_older_programs_would_drop,
 }
 """Upgrade steps, keyed by the version they upgrade *from*.
 
@@ -258,6 +271,7 @@ class Store:
         return migrate(document)
 
     def _write(self, path: Path, document: Dict[str, Any]) -> None:
+        gone = self._addresses_gone(path, document)
         path.parent.mkdir(parents=True, exist_ok=True)
         self._back_up(path)
         payload = dict(document, schema_version=SCHEMA_VERSION)
@@ -267,6 +281,57 @@ class Store:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
+        if gone:
+            self.forget_addresses(gone)
+
+    def _addresses_gone(self, path: Path, document: Dict[str, Any]) -> Set[str]:
+        """The e-mail addresses that ``people.json`` holds now and will no longer hold
+        (forgotten, replaced, or their person deleted), whoever writes it (a screen, sync)."""
+        if path.name != PEOPLE_FILE or path.parent != self.root or not path.exists():
+            return set()
+        try:
+            before = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return set()
+        return emails.addresses_in(before) - emails.addresses_in(document)
+
+    def forget_addresses(self, gone: Set[str]) -> int:
+        """Take these addresses out of the earlier copies of ``people.json`` (``backups/``)
+        and of the copies kept before an import, a sync or an update. Returns how many
+        files were rewritten."""
+        return (self.scrub_backups("people", lambda document: emails.scrub(document, gone))
+                + self.rewrite_safety_copies(lambda name, document: name == PEOPLE_FILE and emails.scrub(document, gone)))
+
+    def rewrite_safety_copies(self, scrub: Callable[[str, Dict[str, Any]], bool]) -> int:
+        """Apply ``scrub(name, document)`` to each JSON document of the copies kept before
+        an import, a sync or an update (``backups/before-*.zip``), rewriting the copies it
+        changed. Returns how many were rewritten."""
+        rewritten = 0
+        for path in sorted(self.backups_dir.glob("before-*.zip")):  # before-import-…, before-sync-…
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    contents = {name: archive.read(name) for name in archive.namelist()}
+            except (OSError, zipfile.BadZipFile):
+                continue
+            changed = False
+            for name, raw in contents.items():
+                if not name.endswith(".json"):
+                    continue
+                try:
+                    document = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError):
+                    continue
+                if isinstance(document, dict) and scrub(name, document):
+                    contents[name] = json.dumps(document, ensure_ascii=False, indent=1).encode("utf-8")
+                    changed = True
+            if changed:
+                temporary = path.with_name(path.name + ".tmp")
+                with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+                    for name, raw in contents.items():
+                        archive.writestr(name, raw)
+                temporary.replace(path)
+                rewritten += 1
+        return rewritten
 
     def backed_up_months(self) -> List[str]:
         """Ids of every month that has a backup, whether the month still exists or not."""
@@ -278,7 +343,8 @@ class Store:
         """Apply ``scrub`` to every backup of a month, rewriting those it changed.
 
         Used to delete information that must not be kept (comments that may
-        say something about someone's health). Returns how many were rewritten.
+        say something about someone's health; with ``"people"``, an e-mail address
+        forgotten). Returns how many were rewritten.
         """
         rewritten = 0
         for backup in sorted(self.backups_dir.glob(f"{month_id}.*.json")):

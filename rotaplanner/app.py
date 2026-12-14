@@ -887,7 +887,7 @@ class App:
         remembered = 0
         for reply in replies[:availability.MAX_ROWS]:
             if reply.get("remember_email"):
-                remembered += emails.remember(self.people, str(reply.get("person_id") or ""), reply.get("email_fp"),
+                remembered += emails.remember(self.people, str(reply.get("person_id") or ""), str(reply.get("email") or ""),
                                               self.store.email_salt())
         if remembered:
             self.store.save_people(self.people)
@@ -1686,7 +1686,7 @@ class App:
             raise ApiError(HTTPStatus.BAD_REQUEST, str(error)) from None
         # Only now that the sending has started: remember the addresses the coordinator ticked.
         salt = self.store.email_salt()
-        remembered = sum(emails.remember(self.people, row["person_id"], emails.fingerprint(entries[row["row"]].address, salt), salt)
+        remembered = sum(emails.remember(self.people, row["person_id"], entries[row["row"]].address, salt)
                          for row in rows if row.get("remember"))
         if remembered:
             self.store.save_people(self.people)
