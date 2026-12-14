@@ -7,9 +7,16 @@ test connection has worked. Until then nothing here ever connects anywhere.
   exported, never synchronised. The app password has to stay readable (it
   logs in), so this private file is the one place a secret is kept in clear;
   it is never sent to the screen.
-- **The connection** is the program's only outgoing one: to the mail server
-  the coordinator chose (Gmail by default), always encrypted with the
-  server's certificate checked, and only when a test or Send is asked for.
+- **Two ways to send**, the coordinator's choice: through a mail server with
+  an app password (SMTP, Gmail by default), or through a small Google script
+  in their own Google account (``appscript.py``, ``scripts/mail.gs``), which
+  needs no app password. Either way the connection is encrypted with the
+  certificate checked, and made only when a test or Send is asked for.
+- **The script's key** is shown inside the script the coordinator pastes at
+  Google (the set-up window, each time it is opened on this way of sending),
+  and kept like the app password; it never travels otherwise. With several computers set up it
+  is worked out from the sync key (``Sync.mail_link``), so one script serves
+  them all.
 - **Addresses are never stored.** The coordinator gives a list of names and
   addresses when sending; each address is recognised by its fingerprint
   (``emails.py``), kept in memory for the time of the sending, then dropped.
@@ -20,6 +27,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import smtplib
 import ssl
 import threading
@@ -31,13 +39,27 @@ from email.utils import formatdate, make_msgid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from . import availability, emails, tls
+from . import appscript, availability, emails, tls
 from .model import Person
 from .store import write_private_json
 
 Json = Dict[str, Any]
 
 FILE_NAME = "mail.json"
+# The key made for a Google script before it is saved (this computer only, never exported).
+PENDING_FILE = "mail-pending.json"
+MAIL_VERSION = 1             # the script's own (``VERSION`` in scripts/mail.gs)
+AT_ONCE = 8                  # messages in one call to the script: each call costs a second or more
+SCRIPT_WAIT_SECONDS = 75     # a script asleep takes up to half a minute to wake
+# The script cannot be used as it is: nothing more can work until it is put right.
+STOPPING_KINDS = ("auth", "refused", "missing", "tls")
+QUOTA = ("The day's limit for sending is reached (Google allows about 100 messages a day from a Gmail account; "
+         "the script itself stops at 400). Send to the others tomorrow, with “Only those not e-mailed yet”.")
+OTHER_KEY = ("The Google script at this address holds another key than this computer's. Paste the script shown here "
+             "again, save it, and deploy a new version (Deploy → Manage deployments → pencil (Edit) → Version: New "
+             "version → Deploy). If another computer sends through the same script, press “Remove” there afterwards "
+             "and set it up again with the same address: both then use the same key.")
+RETRIED_KINDS = ("offline", "busy")  # no answer, or try later: asked once more (a message already sent is not sent twice)
 DEFAULT_HOST, DEFAULT_PORT = "smtp.gmail.com", 587
 SECURITIES = ("starttls", "ssl")
 TIMEOUT_SECONDS = 25
@@ -239,9 +261,12 @@ def explain(error: BaseException, host: str = "") -> str:
 class Mail:
     """The sending account of one data folder, and the sending in progress."""
 
-    def __init__(self, root: Path, connect: Callable[[Json], Any] = _connect, pause: float = PAUSE_SECONDS) -> None:
+    def __init__(self, root: Path, connect: Callable[[Json], Any] = _connect, pause: float = PAUSE_SECONDS,
+                 script_connect: Optional[Callable[..., Any]] = None) -> None:
         self.path = Path(root) / FILE_NAME
+        self.pending_path = Path(root) / PENDING_FILE
         self.connect = connect
+        self.script_connect = script_connect  # a pretend Google, for tests
         self.pause = pause
         self._lock = threading.RLock()
         self._settings: Optional[Json] = None
@@ -256,7 +281,17 @@ class Mail:
             return
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
+            if data.get("method") == "script":
+                if not appscript.KEY_FORMAT.match(str(data["key"])):
+                    raise ValueError
+                self._settings = {
+                    "method": "script", "url": appscript.check_url(data["url"]), "key": str(data["key"]),
+                    "address": emails.normalise(str(data.get("address") or "")) or "",
+                    "name": str(data.get("name") or "")[:80], "verified": bool(data.get("verified")),
+                }
+                return
             self._settings = {
+                "method": "smtp",
                 "address": emails.normalise(data["address"]), "name": str(data.get("name") or "")[:80],
                 "password": str(data["password"]), "host": str(data.get("host") or DEFAULT_HOST),
                 "port": int(data.get("port") or DEFAULT_PORT),
@@ -265,7 +300,7 @@ class Mail:
             }
             if not self._settings["address"] or not self._settings["password"] or not HOST.match(self._settings["host"]):
                 self._settings = None
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, appscript.ScriptError):
             self._settings = None  # unreadable: as if not set up
 
     @property
@@ -274,32 +309,113 @@ class Mail:
         return bool(self._settings and self._settings["verified"])
 
     def describe(self) -> Json:
-        """For the screen: never the app password."""
+        """For the screen: never the app password, never the script's key."""
         with self._lock:
             s = self._settings
+            smtp = bool(s) and s["method"] == "smtp"
             return {
                 "configured": self.configured, "has_password": bool(s),
+                "method": s["method"] if s else "",
                 "address": s["address"] if s else "", "name": s["name"] if s else "",
-                "host": s["host"] if s else DEFAULT_HOST, "port": s["port"] if s else DEFAULT_PORT,
-                "security": s["security"] if s else "starttls",
+                "url": s["url"] if s and not smtp else "",
+                "host": s["host"] if smtp else DEFAULT_HOST, "port": s["port"] if smtp else DEFAULT_PORT,
+                "security": s["security"] if smtp else "starttls",
             }
 
-    def save(self, data: Json) -> None:
-        """Set or change the account. It counts as set up once ``test`` has worked."""
+    # -- through a Google script -------------------------------------------------
+
+    def _script_key(self, link: str = "", make: bool = False) -> str:
+        """The key of the Google script: the one already kept (a set-up that works is
+        never changed by itself), else the one every computer works out (``link``,
+        with several computers set up), else the one made for the script shown here
+        (``make``: made now). The script shown and the key saved always go by this."""
+        with self._lock:
+            if self._settings and self._settings["method"] == "script":
+                return self._settings["key"]
+            if link:
+                return link
+            try:
+                key = str(json.loads(self.pending_path.read_text(encoding="utf-8"))["key"])
+            except (OSError, ValueError, KeyError, TypeError):
+                key = ""
+            if not appscript.KEY_FORMAT.match(key):
+                key = ""
+            if not key and make:
+                key = appscript.new_key()
+                write_private_json(self.pending_path, {"key": key})
+            return key
+
+    def script(self, link: str = "") -> Json:
+        """The Google script to paste and its settings (``appsscript.json``)."""
+        return {"script": appscript.script_text("mail", self._script_key(link, make=True)),
+                "manifest": appscript.manifest_text("mail")}
+
+    def _save_script(self, data: Json, link: str) -> None:
+        try:
+            url = appscript.check_url(str(data.get("url") or ""))
+        except appscript.ScriptError as error:
+            raise MailError(str(error)) from None
+        key = self._script_key(link)
+        if not key:
+            raise MailError("Make the script first: copy it from this window and follow the steps at Google.")
+        name = " ".join(str(data.get("name") or "").split())[:80]
+        kept = self._settings if self._settings and self._settings["method"] == "script" else None
+        same = bool(kept) and (kept["url"], kept["key"]) == (url, key)
+        self._settings = {"method": "script", "url": url, "key": key, "name": name,
+                          "address": kept["address"] if same else "", "verified": bool(same and kept["verified"])}
+        write_private_json(self.path, self._settings)
+
+    def _script(self, settings: Json) -> appscript.Script:
+        return appscript.Script(settings["url"], settings["key"], connect=self.script_connect, timeout=SCRIPT_WAIT_SECONDS)
+
+    def _test_script(self, settings: Json) -> str:
+        """The script answers, is this version, and sends one message to its own account."""
+        try:
+            script = self._script(settings)
+            hello = script.call("hello")
+            if hello.get("version") != MAIL_VERSION:
+                raise MailError("The Google script is another version than this program's. Paste the script shown "
+                                "here again and deploy a new version.")
+            address = emails.normalise(str(hello.get("address") or ""))
+            if not address:
+                raise MailError("Google did not say which account the script sends from. Run “authorise” in the "
+                                "script again and allow every line.")
+            answer = script.call("send", {"name": settings["name"], "messages": [{
+                "to": address, "subject": "Rota Planner: test",
+                "text": "This is a test from Rota Planner.\n\nIf you read it, sending schedules by e-mail works."}]})
+        except appscript.ScriptError as error:
+            raise MailError(_words(error)) from None
+        result = (answer.get("results") or [""])[0] if isinstance(answer.get("results"), list) else ""
+        if result != "sent":
+            raise MailError(QUOTA if result == "quota" else "Google did not send the test message. Try again in a moment.")
+        with self._lock:
+            if self._settings and self._settings.get("key") == settings["key"] and self._settings.get("url") == settings["url"]:
+                self._settings.update(address=address, verified=True)
+                write_private_json(self.path, self._settings)
+                self.pending_path.unlink(missing_ok=True)
+        return address
+
+    def save(self, data: Json, link: str = "") -> None:
+        """Set or change the account (or the Google script: ``link`` is its key when
+        several computers are set up). It counts as set up once ``test`` has worked."""
         with self._lock:
             if self._job["running"]:
                 raise MailError("Messages are being sent: wait until it is finished.")
+            if data.get("method") == "script":
+                self._save_script(data, link)
+                return
+            kept = self._settings if self._settings and self._settings["method"] == "smtp" else None
             address = emails.normalise(str(data.get("address") or ""))
             if not address:
                 raise MailError("Give the address of the account that sends, such as rota@example.org.")
             password = re.sub(r"\s+", "", str(data.get("password") or ""))  # Google shows it in four groups
             host = str(data.get("host") or DEFAULT_HOST).strip().lower()
             # The code kept is for this account on this server: it is never sent to another one.
-            if not password and self._settings and (address, host) == (self._settings["address"], self._settings["host"]):
-                password = self._settings["password"]
+            if not password and kept and (address, host) == (kept["address"], kept["host"]):
+                password = kept["password"]
             if not password:
                 raise MailError("Paste the app password of the account"
-                                + (" again: the address or the server changed." if self._settings else "."))
+                                + (" again: the address or the server changed." if kept else "."))
             if len(password) > 200:
                 raise MailError("This app password is too long.")
             if not HOST.match(host):
@@ -312,18 +428,20 @@ class Mail:
                 raise MailError("The port is a number, such as 587.")
             security = data.get("security") if data.get("security") in SECURITIES else ("ssl" if port == 465 else "starttls")
             name = " ".join(str(data.get("name") or "").split())[:80]
-            fresh = {"address": address, "name": name, "password": password, "host": host, "port": port, "security": security}
-            same = bool(self._settings) and all(self._settings[k] == fresh[k] for k in ("address", "password", "host", "port", "security"))
-            self._settings = {**fresh, "verified": bool(same and self._settings["verified"])}
+            fresh = {"method": "smtp", "address": address, "name": name, "password": password, "host": host, "port": port,
+                     "security": security}
+            same = bool(kept) and all(kept[k] == fresh[k] for k in ("address", "password", "host", "port", "security"))
+            self._settings = {**fresh, "verified": bool(same and kept["verified"])}
             write_private_json(self.path, self._settings)
 
     def remove(self) -> None:
-        """Turn e-mail off again: the account and its app password are forgotten."""
+        """Turn e-mail off again: the account and its app password (or the script's key) are forgotten."""
         with self._lock:
             if self._job["running"]:
                 raise MailError("Messages are being sent: wait until it is finished.")
             self._settings = None
             self.path.unlink(missing_ok=True)
+            self.pending_path.unlink(missing_ok=True)
 
     def test(self) -> str:
         """Connect, log in, and send one message to the account itself. Returns its address."""
@@ -331,6 +449,8 @@ class Mail:
             if not self._settings:
                 raise MailError("Save the account first.")
             settings = dict(self._settings)
+        if settings["method"] == "script":
+            return self._test_script(settings)
         message = self.build(settings, settings["address"], settings["name"] or "Rota Planner", "Rota Planner: test",
                              "This is a test from Rota Planner.\n\nIf you read it, sending schedules by e-mail works.")
         try:
@@ -388,7 +508,72 @@ class Mail:
             settings = dict(self._settings or {})
             self._job = {"running": True, "total": len(outgoing), "sent": 0, "failed": [], "stopped": False, "done": False, "problem": ""}
             self._stop.clear()
-        threading.Thread(target=self._run, args=(settings, list(outgoing), on_sent), name="mail-send", daemon=True).start()
+        run = self._run_script if settings["method"] == "script" else self._run
+        threading.Thread(target=run, args=(settings, list(outgoing), on_sent), name="mail-send", daemon=True).start()
+
+    def _went(self, item: Outgoing, on_sent: Callable[[str], None]) -> None:
+        """One message is on its way: counted, and the person remembered as written to."""
+        with self._lock:
+            self._job["sent"] += 1
+        try:
+            on_sent(item.person_id)
+        except Exception:  # noqa: BLE001 — the message went; a record that fails must not stop the rest
+            pass
+
+    def _finish(self, outgoing: List[Outgoing], problem: str) -> None:
+        outgoing.clear()  # the addresses are not kept
+        with self._lock:
+            self._job.update(running=False, done=True, stopped=self._stop.is_set(), problem=problem)
+
+    def _run_script(self, settings: Json, outgoing: List[Outgoing], on_sent: Callable[[str], None]) -> None:
+        """Through the Google script, a few messages in each call. Each message has a
+        number of its own for this sending: asked twice (no answer the first time),
+        the script sends it once."""
+        problem, failures_in_a_row = "", 0
+        try:
+            script = self._script(settings)
+            for start in range(0, len(outgoing), AT_ONCE):
+                if self._stop.is_set():
+                    break
+                batch = outgoing[start:start + AT_ONCE]
+                fields = {"name": settings["name"], "messages": [
+                    {"id": secrets.token_hex(8), "to": item.address, "subject": " ".join(item.subject.split())[:150],
+                     "text": item.text, "calendar": item.calendar, "calendar_name": item.calendar_name or "rota.ics"}
+                    for item in batch]}
+                try:
+                    try:
+                        answer = script.call("send", fields)
+                    except appscript.ScriptError as error:
+                        if error.kind not in RETRIED_KINDS or self._stop.is_set():
+                            raise
+                        answer = script.call("send", fields)
+                    results = answer.get("results")
+                    if not isinstance(results, list) or len(results) != len(batch):
+                        raise appscript.ScriptError("other", appscript.NOT_OURS)
+                except appscript.ScriptError as error:
+                    for item in batch:
+                        self._failed(item.name, _words(error))
+                    failures_in_a_row += 1
+                    if error.kind in STOPPING_KINDS or failures_in_a_row >= 2:
+                        problem = _words(error) if error.kind in STOPPING_KINDS else f"Stopped: {error}"
+                        break
+                    continue
+                failures_in_a_row = 0
+                for item, result in zip(batch, results):
+                    if result == "sent":
+                        self._went(item, on_sent)
+                    elif result == "quota":
+                        problem = QUOTA
+                        self._failed(item.name, "Not sent: the day's limit was reached.")
+                    else:
+                        self._failed(item.name, "The address was refused." if result == "bad_address"
+                                     else "Google did not send this message.")
+                if problem:
+                    break
+        except appscript.ScriptError as error:  # the address or the key kept is not usable
+            problem = _words(error)
+        finally:
+            self._finish(outgoing, problem)
 
     def _run(self, settings: Json, outgoing: List[Outgoing], on_sent: Callable[[str], None]) -> None:
         problem, client, failures_in_a_row = "", None, 0
@@ -411,12 +596,7 @@ class Mail:
                 try:
                     client.send_message(message)
                     failures_in_a_row = 0
-                    with self._lock:
-                        self._job["sent"] += 1
-                    try:
-                        on_sent(item.person_id)
-                    except Exception:  # noqa: BLE001 — the message went; a record that fails must not stop the rest
-                        pass
+                    self._went(item, on_sent)
                 except smtplib.SMTPRecipientsRefused as error:
                     self._failed(item.name, explain(error))
                 except Exception as error:  # noqa: BLE001 — one message failing must not lose the others
@@ -431,13 +611,16 @@ class Mail:
                     time.sleep(self.pause)
         finally:
             _quit(client)
-            outgoing.clear()  # the addresses are not kept
-            with self._lock:
-                self._job.update(running=False, done=True, stopped=self._stop.is_set(), problem=problem)
+            self._finish(outgoing, problem)
 
     def _failed(self, name: str, reason: str) -> None:
         with self._lock:
             self._job["failed"].append({"name": name, "reason": reason})
+
+
+def _words(error: appscript.ScriptError) -> str:
+    """What the Google script's trouble means for the sending, in plain words."""
+    return OTHER_KEY if error.kind == "auth" else str(error)
 
 
 def _quit(client: Any) -> None:

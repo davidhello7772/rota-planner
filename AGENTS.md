@@ -24,7 +24,8 @@ a Google Sheet. The user is not a programmer.
    Google Drive through their own Google script. There
    are three outgoing connections, all optional. Two go to a server the
    coordinator set up, encrypted with the certificate checked (`tls.py`):
-   the e-mail (`mail.py`), only when they press Test or Send (names and
+   the e-mail (`mail.py`: a mail server, or the coordinator's own script at
+   script.google.com), only when they press Test or Send (names and
    shifts then pass through that provider); and the meeting place
    (`places.py`: the WebDAV server, or the coordinator's own script at
    script.google.com, `appscript.py`), talked to in the background by the
@@ -75,9 +76,10 @@ a Google Sheet. The user is not a programmer.
    `mail.json` (these must stay readable to log in: private files of this
    computer, never exported or synchronised). The WebDAV password is sent
    only to the server it belongs to: https only, no redirect followed.
-   One exception, by design: the key of the Google script is shown inside the
-   script the coordinator pastes at Google (`Sync.drive_script`). It is worked
-   out from the sync key and gives neither that key nor the pairing code; it
+   One exception, by design: the key of a Google script is shown inside the
+   script the coordinator pastes at Google (`Sync.drive_script`, `Mail.script`).
+   It is worked out from the sync key (or made at random for the e-mail when
+   there is none) and gives neither that key nor the pairing code; it
    never travels afterwards (requests are signed with it), and Google's one
    redirection to `script.googleusercontent.com` is the only one followed.
 
@@ -116,7 +118,7 @@ rotaplanner/
   emails.py         e-mail addresses as one-way fingerprints only
   sync.py           several computers: one sealed file each, version vectors, the courier, the pen
   places.py         where the computers meet: a shared folder, a WebDAV server or Google Drive (list, read, write, delete)
-  appscript.py      the coordinator's own Google script: signed calls; scripts/ holds the script they paste
+  appscript.py      the coordinator's own Google scripts (Drive, e-mail): signed calls; scripts/ holds what they paste
   tls.py            encrypted connections with the certificate checked (mail, WebDAV, Google)
   mail.py           optional: e-mailing each person their schedule
   updates.py        is there a newer version (git fetch), and installing it on a yes
@@ -153,7 +155,7 @@ of the board of Tasks & Areas, drawn by `pages/tasks-usual.js` and
 event, of an event type), `events.js` (Event settings, an event as the board
 shows it), `eventneed.js` (a usual task's number during an event),
 `origin.js` (where an event's task comes from: the marks and their legend),
-`skills.js` (the Skills window, "Skill needed"), `schedules.js`, `mailer.js` / `syncsetup.js` / `backup.js` / `updates.js` (the
+`skills.js` (the Skills window, "Skill needed"), `schedules.js`, `googlescript.js` (the steps at Google shared by both scripts), `mailer.js` / `syncsetup.js` / `backup.js` / `updates.js` (the
 e-mail, several computers, backup-copy and version lines of Settings, and
 their windows), `sync.js` (other computers: the cloud in the top bar, the
 pen, the banners, choosing between versions), `ui.js` (toast, menu, copy,
@@ -310,10 +312,12 @@ cost a bug report.
   `scripts/drive.gs` keep them few (contents come with the listing, the
   listing comes back with a write, the script keeps its own list of files);
   `tests/test_sync_many.py` and `tests/test_places.py` count the calls.
-  `tests/appscript_fake.py` stands in for the script in the Python tests,
-  and must be changed with it; the script itself is run by Node, where Node
-  is installed (`tests/drive_script_cases.js`, skipped otherwise: add a case
-  there for whatever the script must get right). A change to `drive.gs` is
+  `tests/appscript_fake.py` stands in for the scripts in the Python tests,
+  and must be changed with them; the scripts themselves are run by Node,
+  where Node is installed (`tests/drive_script_cases.js`,
+  `tests/mail_script_cases.js`, skipped otherwise: add a case there for
+  whatever a script must get right). Every script shares its door
+  (`scripts/door.gs`: who is let in), added by `appscript.script_source`. A change to `drive.gs` is
   also tried on a real Google account before it is called done, and needs the coordinator to
   paste and deploy again: bump `VERSION` there and `DrivePlace.DRIVE_VERSION`
   when an older script would no longer do.

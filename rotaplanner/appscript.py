@@ -91,11 +91,17 @@ def derived_key(secret: bytes, purpose: bytes) -> str:
     return hmac.new(secret, purpose, hashlib.sha256).hexdigest()
 
 
+def script_source(name: str) -> str:
+    """The script as it is in the program (``scripts/<name>.gs``, then the door every
+    script shares, ``scripts/door.gs``): its key not filled in, it never answers."""
+    return (SCRIPTS / f"{name}.gs").read_text(encoding="utf-8") + (SCRIPTS / "door.gs").read_text(encoding="utf-8")
+
+
 def script_text(name: str, key: str) -> str:
-    """The script to paste (``scripts/<name>.gs``), holding this key."""
+    """The script to paste, holding this key."""
     if not KEY_FORMAT.match(str(key or "")):
         raise ValueError("not a key")
-    return (SCRIPTS / f"{name}.gs").read_text(encoding="utf-8").replace(PLACEHOLDER, key)
+    return script_source(name).replace(PLACEHOLDER, key)
 
 
 def manifest_text(name: str) -> str:
@@ -240,8 +246,9 @@ def _refusal(code: str, answer: Dict[str, Any]) -> ScriptError:
         return ScriptError("busy", "Google is busy, or limits how often the script runs: Rota Planner will try "
                                    "again shortly.", BUSY_WAIT_SECONDS)
     if code == "denied":
-        return ScriptError("refused", "Google did not let the script do this. Open the script, click Run once and "
-                                      "allow what it asks, then deploy a new version.")
+        return ScriptError("refused", "Google did not let the script do this: something was not allowed when it was "
+                                      "set up. Open the script, choose “authorise” and click Run, tick every line Google "
+                                      "lists, and allow; then deploy a new version.")
     if code == "bad_request":
         return ScriptError("other", "The Google script refused the request. Is it an older version? Paste the script "
                                     "shown in Rota Planner again and deploy a new version.")

@@ -189,6 +189,7 @@ def build_routes(app: App) -> List[Route]:
         ("GET", r"/api/mail", unlocked(lambda q, b: app.mail_info())),
         ("GET", r"/api/mail/status", unlocked(lambda q, b: app.mail_status())),
         ("POST", r"/api/mail/test", unlocked(lambda q, b: app.mail_test(b))),
+        ("POST", r"/api/mail/script", unlocked(lambda q, b: app.mail_script(b))),
         ("GET", rf"/api/months/{month}", lambda q, b, month: app.month_view(month)),
         ("GET", rf"/api/months/{month}/candidates", lambda q, b, month: app.candidates(month, q)),
         ("GET", rf"/api/months/{month}/people/(?P<person>[\w-]+)/eligible",

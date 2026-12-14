@@ -93,6 +93,7 @@ STATE_FILE = "sync.json"
 # computer only, never exported): the script shown holds a key worked out from it.
 PENDING_FILE = "sync-pending.json"
 DRIVE_PURPOSE = b"drive link"
+MAIL_PURPOSE = b"mail link"
 NO_CODE = ("Type the pairing code shown on a computer already set up (Settings › Several computers › Add a computer). "
            "On the first computer, choose “Make the script now”.")
 CACHE_FOLDER = "sync-cache"       # the others' files as received (still sealed), and this computer's ready to leave
@@ -620,6 +621,13 @@ class Sync:
                     raise SyncError(NO_CODE)  # nothing to sign with: no script was made here, and no code typed
                 key = derive_key(pending)
         return appscript.derived_key(key, DRIVE_PURPOSE)
+
+    def mail_link(self) -> str:
+        """The key of the Google script that sends the e-mail, the same on every computer
+        that takes part ("" when this one does not: it then makes a key of its own)."""
+        with self.lock:
+            key = self._key
+        return appscript.derived_key(key, MAIL_PURPOSE) if key else ""
 
     def drive_script(self, code: str = "") -> Json:
         """The Google script to paste and its settings, holding the key for this

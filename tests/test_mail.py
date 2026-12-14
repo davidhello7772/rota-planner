@@ -1,4 +1,5 @@
 import json
+import re
 import smtplib
 import tempfile
 import threading
@@ -6,13 +7,15 @@ import time
 import unittest
 from pathlib import Path
 
-from rotaplanner import emails, mail, transfer
+from rotaplanner import appscript, emails, mail, transfer
 from rotaplanner.app import ApiError, App
 from rotaplanner.exporters import versions
 from rotaplanner.model import Assignment
 from rotaplanner.store import Store
 
 from . import helpers as h
+from .appscript_fake import URL as SCRIPT_URL
+from .appscript_fake import FakeMailScript
 
 CODE = "abcd efgh ijkl mnop"  # shaped like an app password; invented
 SENDER = "rota@centre.example"
@@ -297,6 +300,186 @@ class MailTest(unittest.TestCase):
         self.assertNotIn("Bcc", message.keys())
         self.assertEqual(len(message["To"].addresses), 1)
         self.assertNotIn("\n", message["Subject"])
+
+
+
+class ScriptMailTest(unittest.TestCase):
+    """Sending through the coordinator's own Google script (a pretend one), with no app password."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        store = Store(self.root)
+        store.save_catalog(h.catalog())
+        store.save_people(h.people())
+        month = h.month()
+        month.assignments = [Assignment("lunch", "2026-12-01", 0, person_id="ana"),
+                             Assignment("supper", "2026-12-02", 0, person_id="ana"),
+                             Assignment("night", "2026-12-01", 0, person_id="ben")]
+        store.save_month(month)
+        self.app = App(store)
+        self.google = FakeMailScript(address=SENDER)
+        self.addCleanup(self.google.close)
+        self.app.mail.script_connect = self.google.connect
+
+    def set_up_script(self):
+        """As the coordinator does: copy the script shown, paste it at Google, give its address, test."""
+        shown = self.app.mail_script({})
+        self.google.key = re.search(r"var KEY = '([0-9a-f]{64})';", shown["script"]).group(1)
+        self.app.mail_save({"account": {"method": "script", "url": SCRIPT_URL, "name": "Rota – Demo"}})
+        answer = self.app.mail_test({})
+        self.google.sent.clear()
+        self.google.requests.clear()
+        return answer
+
+    def rows(self, preview):
+        return [{"row": r["row"], "person_id": r["person_id"], "remember": r["remember"]} for r in preview["rows"] if r["send"]]
+
+    def send(self, who="all"):
+        preview = self.app.mail_preview("2026-12", {"text": LIST})
+        self.app.mail_send("2026-12", {"text": LIST, "rows": self.rows(preview), "who": who})
+        return wait_done(self.app)
+
+    def test_set_up_tested_and_never_shown(self):
+        shown = self.app.mail_script({})
+        self.assertIn('"https://www.googleapis.com/auth/script.send_mail"', shown["manifest"])
+        self.assertNotIn("gmail", shown["manifest"].lower())  # it cannot read the mail
+        self.assertEqual(self.app.mail_script({}), shown)      # the same script however often it is asked for
+        self.assertFalse(self.app.mail_info()["configured"])
+        answer = self.set_up_script()
+        self.assertEqual((answer["sent_to"], answer["configured"], answer["method"], answer["address"]),
+                         (SENDER, True, "script", SENDER))
+        self.assertFalse(self.app.mail.pending_path.exists())
+        key = self.google.key
+        self.assertNotIn(key, json.dumps(self.app.mail_info()))
+        path = self.root / mail.FILE_NAME
+        self.assertEqual(path.stat().st_mode & 0o077, 0)
+        self.assertNotIn(key.encode(), transfer.export_bytes(self.app.store))  # not in a backup copy
+        self.assertEqual(mail.Mail(self.root).describe()["configured"], True)   # read again as it was kept
+        # The same script, another name people see: no new test needed. Another address: tested again.
+        self.app.mail_save({"account": {"method": "script", "url": SCRIPT_URL, "name": "Other name"}})
+        self.assertTrue(self.app.mail_info()["configured"])
+        self.app.mail_save({"account": {"method": "script", "url": SCRIPT_URL.replace("Q", "R"), "name": ""}})
+        self.assertFalse(self.app.mail_info()["configured"])
+        self.app.mail_remove({})
+        self.assertFalse(path.exists())
+
+    def test_what_is_said_when_it_cannot_work(self):
+        with self.assertRaisesRegex(ApiError, "Make the script first"):
+            self.app.mail_save({"account": {"method": "script", "url": SCRIPT_URL}})
+        self.app.mail_script({})
+        with self.assertRaisesRegex(ApiError, "/exec"):
+            self.app.mail_save({"account": {"method": "script", "url": "https://example.org/not/a/script"}})
+        self.app.mail_save({"account": {"method": "script", "url": SCRIPT_URL}})
+        with self.assertRaisesRegex(ApiError, "another key.*Remove"):  # the script at Google is not the one shown here
+            self.app.mail_test({})
+        self.google.key = re.search(r"'([0-9a-f]{64})'", self.app.mail_script({})["script"]).group(1)
+        self.google.version = 7
+        with self.assertRaisesRegex(ApiError, "another version"):
+            self.app.mail_test({})
+        self.google.version, self.google.mode = 1, "signin"
+        with self.assertRaisesRegex(ApiError, "Who has access"):
+            self.app.mail_test({})
+        self.google.mode, self.google.room = "ok", 0
+        with self.assertRaisesRegex(ApiError, "limit"):
+            self.app.mail_test({})
+        self.assertFalse(self.app.mail_info()["configured"])
+        self.assertEqual(self.app.mail_info()["has_password"], True)  # saved: the screen offers "Fix…" and Remove
+
+    def test_one_message_per_person_in_few_calls(self):
+        self.set_up_script()
+        status = self.send()
+        self.assertEqual((status["sent"], status["failed"], status["problem"]), (2, [], ""))
+        self.assertEqual(self.google.ops.count("send"), 2)  # the test at set-up, then both people in one call
+        by_to = {m["to"]: m for m in self.google.sent}
+        self.assertEqual(sorted(by_to), ["ana.berg@example.org", "ben.cole@example.org"])
+        message = by_to["ana.berg@example.org"]
+        self.assertEqual((message["subject"], self.google.sender), ("Your shifts for December 2026", "Rota – Demo"))
+        self.assertIn("Hello Ana,", message["text"])
+        self.assertNotIn("Night guard", message["text"])  # Ben's shift is not in Ana's message
+        self.assertEqual(message["calendar_name"], "Ana B - rota December 2026.ics")
+        self.assertEqual(message["calendar"].count("BEGIN:VEVENT"), 2)
+        self.assertEqual(self.app.month("2026-12").mailed, {"ana": 0, "ben": 0})
+        # The key never travels, and nothing goes anywhere but Google.
+        self.assertNotIn(self.google.key.encode(), b"".join(r[3] for r in self.google.requests))
+        self.assertEqual(set(self.google.hosts), {"script.google.com", "script.googleusercontent.com"})
+
+    def test_no_address_is_kept_anywhere(self):
+        self.set_up_script()
+        status = self.send()
+        for answer in (status, self.app.mail_info(), self.app.month_view("2026-12")):
+            self.assertNotIn("example.org", json.dumps(answer))
+        for path in self.root.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"example.org", path.read_bytes(), path.name)
+
+    def test_a_refused_address_does_not_stop_the_others(self):
+        self.set_up_script()
+        self.google.refuse.add("ana.berg@example.org")
+        status = self.send()
+        self.assertEqual((status["sent"], [f["name"] for f in status["failed"]], status["problem"]), (1, ["Ana Berg"], ""))
+        self.assertEqual(self.app.month("2026-12").mailed, {"ben": 0})
+
+    def test_the_days_limit_stops_and_says_so(self):
+        self.set_up_script()
+        self.google.room = 1
+        status = self.send()
+        self.assertEqual(status["sent"], 1)
+        self.assertEqual(len(status["failed"]), 1)
+        self.assertIn("limit", status["problem"])
+        self.assertEqual(len(self.app.month("2026-12").mailed), 1)  # the other can be written to tomorrow
+
+    def test_a_script_that_no_longer_answers_stops_everything(self):
+        self.set_up_script()
+        self.google.key = "ef" * 32  # another script was pasted over it
+        status = self.send()
+        self.assertEqual(status["sent"], 0)
+        self.assertIn("another key", status["problem"])
+        self.assertEqual(self.app.month("2026-12").mailed, {})
+
+    def test_an_answer_lost_on_the_way_sends_nobody_twice(self):
+        self.set_up_script()
+        self.google.lose = 1
+        status = self.send()
+        self.assertEqual((status["sent"], status["failed"], status["problem"]), (2, [], ""))
+        self.assertEqual(sorted(m["to"] for m in self.google.sent), ["ana.berg@example.org", "ben.cole@example.org"])
+        self.assertEqual(self.app.month("2026-12").mailed, {"ana": 0, "ben": 0})
+
+    def test_a_set_up_that_works_keeps_its_key(self):
+        """Made on a computer alone; several computers are set up later: saving the window
+        again (another name people see) must not ask for the script to be pasted again."""
+        self.set_up_script()
+        self.app.sync._key = b"k" * 32
+        self.assertIn(self.google.key, self.app.mail_script({})["script"])  # the script shown is still this one
+        self.app.mail_save({"account": {"method": "script", "url": SCRIPT_URL, "name": "Another name"}})
+        self.assertTrue(self.app.mail_info()["configured"])
+        self.assertEqual(self.send()["sent"], 2)
+        # Removed and set up again, it takes the key every computer works out.
+        self.app.mail_remove({})
+        self.assertIn(appscript.derived_key(b"k" * 32, b"mail link"), self.app.mail_script({})["script"])
+
+    def test_with_several_computers_one_script_serves_them_all(self):
+        """The key then comes from the sync key: another computer only needs the script's address."""
+        self.app.sync._key = b"k" * 32  # as once several computers are set up
+        shown = self.app.mail_script({})
+        key = re.search(r"var KEY = '([0-9a-f]{64})';", shown["script"]).group(1)
+        self.assertEqual(key, appscript.derived_key(b"k" * 32, b"mail link"))
+        self.assertFalse(self.app.mail.pending_path.exists())  # nothing made here: every computer works it out
+        self.google.key = key
+        self.app.mail_save({"account": {"method": "script", "url": SCRIPT_URL}})
+        self.assertEqual(self.app.mail_test({})["sent_to"], SENDER)
+
+    def test_the_mail_server_way_still_works_after_the_script(self):
+        self.set_up_script()
+        server = PretendServer()
+        self.app.mail.connect = server.connect
+        self.app.mail_save({"account": {"address": SENDER, "name": "Rota – Demo", "password": CODE}})
+        self.assertEqual(self.app.mail_info()["method"], "smtp")
+        self.assertFalse(self.app.mail_info()["configured"])  # another way of sending: tested again
+        self.app.mail_test({})
+        self.assertTrue(self.app.mail_info()["configured"])
+        self.assertEqual(len(server.sent), 1)
 
 
 if __name__ == "__main__":

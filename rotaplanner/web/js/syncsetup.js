@@ -9,6 +9,7 @@ import { icon } from './icons.js';
 import { errorText } from './setup.js';
 import { CLOUDS, onSyncChange, openSync, refreshSync, syncStatus, useStatus } from './sync.js';
 import { copyText, toast } from './ui.js';
+import { copyLine, notVerified, scriptSteps, whyAnyone } from './googlescript.js';
 import { openRestore } from './backup.js';
 import { state } from './state.js';
 
@@ -35,23 +36,12 @@ function codeInput(form, onchange) {
     } });
 }
 
-/** A line of text to copy (an address), with its Copy button. */
-function copyLine(text, label = 'Copy') {
-  return h('div', { class: 'command' }, h('code', {}, text),
-    h('button', { class: 'btn small ghost icon-only', type: 'button', 'aria-label': label, title: label,
-      onclick: () => copyText(text) }, icon('copy')));
-}
-
-const GOOGLE_SCRIPT = [
+const GOOGLE_SCRIPT = () => [
   explain('What is this script?',
     'A few lines of program that run in your own Google account, and nowhere else. They let Rota Planner keep its sealed files in your Google Drive without installing anything on the computers.',
     'The script answers only your computers: every request is signed with a key that comes from the pairing code. It can only reach the files it made itself, in its folder “Rota Planner sync”, never the rest of your Drive.'),
-  explain('Why does Google say the app is not verified?',
-    'Google says this of any script someone makes for themselves: only programs published for everyone are checked by Google. This one is yours, and you can read it before pasting.',
-    'What you allow: “See, edit, create and delete only the specific Google Drive files you use with this app” (the files the script makes) and “Connect to an external service” (the script reads those files back from Google Drive; it connects to nothing else).'),
-  explain('Why “Who has access: Anyone”?',
-    'It only means Google does not ask who is calling: Rota Planner cannot sign in to Google. The script itself refuses whatever is not signed with your key.',
-    'If “Anyone” is not offered, the organisation of this Google account does not allow it: use a personal Google account for the script.'),
+  notVerified('“See, edit, create and delete only the specific Google Drive files you use with this app” (the files the script makes) and “Connect to an external service” (the script reads those files back from Google Drive; it connects to nothing else).'),
+  whyAnyone(),
 ];
 
 const PAIRING_CODE = explain('What is the pairing code?',
@@ -87,8 +77,8 @@ export function openSyncWizard({ join = false, placeOnly = false, onDone } = {})
     url: (known.kind === 'webdav' && known.url) || KOOFR, user: known.user || '', password: '', folder: known.folder || '',
     tested: false, name: '', mode: join ? 'join' : 'start', code: '', made: '',
     // Google Drive: the address of the script, whether it is still to make ("make") or was
-    // made from another computer ("have"), and its text to paste (asked of the program).
-    script: known.kind === 'gdrive' ? known.url : '', drive: join || known.kind === 'gdrive' ? 'have' : 'make', texts: null,
+    // made from another computer ("have"), and its text to paste (asked of the program, once).
+    script: known.kind === 'gdrive' ? known.url : '', drive: join || known.kind === 'gdrive' ? 'have' : 'make', asked: null,
   };
   const configured = !!syncStatus()?.configured;
   const body = h('div', { class: 'wizard' });
@@ -121,37 +111,20 @@ export function openSyncWizard({ join = false, placeOnly = false, onDone } = {})
   /** The steps at Google, with the script made for these computers. */
   function driveSteps(script, untested) {
     const have = form.drive === 'have';
-    const copies = [];
-    const copy = (label, text) => {
-      const button = h('button', { class: 'btn small', type: 'button', disabled: !form.texts,
-        onclick: () => copyText(text(), 'Copied: paste it at Google') }, icon('copy'), label);
-      copies.push(button);
-      return button;
-    };
-    // The script is asked for once, and only where it is shown. When it arrives the two
-    // Copy buttons wake up: nothing is drawn again, so what is being typed stays.
-    if (!have && !form.texts) {
+    // The script is asked for once, and only where it is shown.
+    const texts = () => {
       form.asked = form.asked || api.post('/api/sync/drive-script', {});
-      form.asked.then((texts) => { form.texts = texts; copies.forEach((button) => { button.disabled = false; }); })
-        .catch((error) => { form.asked = null; formError(body, errorText(error)); });
-    }
+      return form.asked;
+    };
     return [
       segmented([{ value: 'make', label: 'Make the script now' },
         { value: 'have', label: configured ? 'It is already made' : 'It was made on another computer' }], form.drive,
       { label: 'The Google script', onchange: (value) => { form.drive = value; form.tested = false; render(); } }),
       have ? h('p', { class: 'muted' }, 'One script serves all the computers. Its address is shown on a computer already set up: Settings › Several computers › Add a computer.')
         : [h('p', { class: 'muted' }, 'Once, for all the computers, about five minutes. Best with a Google account made for the rota.'),
-          h('ol', { class: 'steps-list setup-steps' },
-            h('li', {}, 'Signed in to that Google account, open this page and choose “New project”:', copyLine('script.google.com', 'Copy the address')),
-            h('li', {}, 'Select all that is in the editor, delete it, and paste the script. ', copy('Copy the script', () => form.texts.script)),
-            h('li', {}, 'Click the cogwheel on the left (Project Settings) and tick “Show "appsscript.json" manifest file in editor”. Back in the Editor, open ',
-              h('span', { class: 'path' }, 'appsscript.json'), ' and replace all of it with the settings. ', copy('Copy the settings', () => form.texts.manifest)),
-            h('li', {}, 'Save (Ctrl S). In the list of functions next to “Run”, choose ', h('span', { class: 'path' }, 'authorise'),
-              ' and click Run. Google asks you to allow the script: choose your account, then “Advanced” › “Go to … (unsafe)”, ',
-              h('strong', {}, 'tick every line'), ', and allow.'),
-            h('li', {}, 'Click Deploy › New deployment, then the cogwheel › Web app. “Execute as”: Me. “Who has access”: Anyone. Click Deploy, and copy the “Web app” address.'),
-            h('li', {}, 'Paste that address below, and test the connection.')),
-          GOOGLE_SCRIPT.map((part) => part.cloneNode(true))],
+          scriptSteps({ account: 'Signed in to that Google account', last: 'Paste that address below, and test the connection.', texts: texts(),
+            onError: (error) => { form.asked = null; formError(body, errorText(error)); } }),
+          GOOGLE_SCRIPT()],
       field('Address of your Google script', script, 'It ends in /exec. The same address on every computer.'),
       driveJoins() ? field('Pairing code', codeInput(form, untested), 'Shown on a computer already set up, with the address') : null,
     ];

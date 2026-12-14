@@ -54,6 +54,12 @@ class ScriptTextTest(unittest.TestCase):
         self.assertEqual(manifest["dependencies"]["enabledAdvancedServices"][0]["userSymbol"], "Drive")
         self.assertEqual(manifest["webapp"], {"executeAs": "USER_DEPLOYING", "access": "ANYONE_ANONYMOUS"})
         self.assertEqual(manifest["exceptionLogging"], "NONE")
+        # The script that sends: to send as the account and know its address. Never to read the mail.
+        sending = json.loads(appscript.manifest_text("mail"))
+        self.assertEqual(sorted(sending["oauthScopes"]), ["https://www.googleapis.com/auth/script.send_mail",
+                                                          "https://www.googleapis.com/auth/userinfo.email"])
+        self.assertEqual(sending["exceptionLogging"], "NONE")
+        self.assertIn(f"var KEY = '{KEY}';", appscript.script_text("mail", KEY))
 
     def test_a_derived_key_is_a_key(self):
         derived = appscript.derived_key(b"x" * 32, b"drive link")
@@ -156,14 +162,33 @@ class TheScriptItselfTest(unittest.TestCase):
             (again, {"error": "forbidden"}),
             ({"op": "hello"}, {"error": "bad_request"}),
         ]
+        self.cases("drive", requests)
+
+    def cases(self, name, requests):
+        """Runs ``<name>_script_cases.js`` on the script, then these signed requests through its door."""
         with tempfile.TemporaryDirectory() as tmp:
-            script, asked = Path(tmp) / "drive.js", Path(tmp) / "requests.json"
-            script.write_text(appscript.script_text("drive", KEY), encoding="utf-8")
+            script, asked = Path(tmp) / f"{name}.js", Path(tmp) / "requests.json"
+            script.write_text(appscript.script_text(name, KEY), encoding="utf-8")
             asked.write_text(json.dumps([{"request": r, "expect": e} for r, e in requests]), encoding="utf-8")
-            cases = Path(__file__).with_name("drive_script_cases.js")
+            cases = Path(__file__).with_name(f"{name}_script_cases.js")
             done = subprocess.run(["node", str(cases), str(script), str(asked)], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, (done.stdout + done.stderr)[-3000:])
         self.assertEqual(done.stdout.strip(), "ok")
+
+    def test_every_case_of_the_script_that_sends(self):
+        message = {"to": "ana@example.org", "subject": "Your shifts", "text": "Hello Ana,"}
+        again = self.signed("hello", {})
+        self.cases("mail", [
+            (self.signed("hello", {}), {"ok": True, "version": 1, "address": "rota@example.org", "left": 100}),
+            (self.signed("send", {"name": "Rota", "messages": [message, dict(message, to="nobody")]}),
+             {"ok": True, "results": ["sent", "bad_address"], "left": 99}),
+            (self.signed("send", {"messages": []}), {"error": "bad_request"}),
+            (self.signed("read", {"name": "rota-c-0123456789ab.rpsync"}), {"error": "bad_request"}),  # not this script's
+            (self.signed("send", {"messages": [message]}, mac="0" * 64), {"error": "forbidden"}),
+            (self.signed("send", {"messages": [message]}, late=10 * 60 * 1000), {"error": "stale"}),
+            (again, {"ok": True}),
+            (again, {"error": "forbidden"}),
+        ])
 
     def test_the_script_as_published_never_answers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -176,8 +201,9 @@ class TheScriptItselfTest(unittest.TestCase):
                 "vm.createContext(box); vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), box);\n"
                 "const { request } = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))[0];\n"
                 "console.log(box.doPost({ postData: { contents: JSON.stringify(request) } }));\n", encoding="utf-8")
-            done = subprocess.run(["node", str(probe), str(appscript.SCRIPTS / "drive.gs"), str(asked)],
-                                  capture_output=True, text=True, timeout=60)
+            published = Path(tmp) / "drive.js"
+            published.write_text(appscript.script_source("drive"), encoding="utf-8")
+            done = subprocess.run(["node", str(probe), str(published), str(asked)], capture_output=True, text=True, timeout=60)
         self.assertEqual(json.loads(done.stdout), {"error": "forbidden"}, done.stderr[-2000:])
 
 

@@ -1575,10 +1575,14 @@ class App:
 
     def mail_save(self, body: Json) -> Json:
         try:
-            self.mail.save(body.get("account") or {})
+            self.mail.save(body.get("account") or {}, link=self.sync.mail_link())
         except mail.MailError as error:
             raise ApiError(HTTPStatus.BAD_REQUEST, str(error)) from None
         return self.mail.describe()
+
+    def mail_script(self, _body: Json) -> Json:
+        """The Google script to paste for sending without an app password, and its settings."""
+        return {"ok": True, **self.mail.script(self.sync.mail_link())}
 
     def mail_remove(self, _body: Json) -> Json:
         try:

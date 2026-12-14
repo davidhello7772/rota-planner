@@ -151,7 +151,11 @@ class FakeScript:
             return {"error": "bad_request"}
         if self.mode == "quota":
             return {"error": "busy"}
-        op, name = request["op"], str(fields.get("name") or "")
+        return self.handle(request["op"], fields)
+
+    def handle(self, op: str, fields: dict) -> dict:
+        """One gesture, once the request is let in (the Drive script's)."""
+        name = str(fields.get("name") or "")
         known = fields.get("known") if isinstance(fields.get("known"), dict) else {}
         with self.lock:
             self.ops.append(op)
@@ -191,3 +195,52 @@ class FakeScript:
             if total <= WITH_ALL:
                 contents[name] = self.files[name][0]
         return {"ok": True, "now": self.now_ms(), "files": files, "contents": contents}
+
+
+ADDRESS = re.compile(r"^[^\s@<>,;:\"()\[\]\\]{1,64}@[^\s@<>,;:\"()\[\]\\]{1,190}\.[^\s@<>,;:\"()\[\]\\.]{2,24}\Z")
+
+
+class FakeMailScript(FakeScript):
+    """The script that sends (``rotaplanner/scripts/mail.gs``): what it "sent" is kept
+    in ``sent``; ``room`` is what Google still allows today."""
+
+    def __init__(self, key: str = KEY, address: str = "rota@example.org") -> None:
+        super().__init__(key)
+        self.version = 1
+        self.address = address
+        self.room = 100
+        self.sent: List[dict] = []
+        self.sender = ""
+        self.refuse: set = set()  # addresses the script turns down
+        self.ids: set = set()     # the messages already sent, by their number
+        self.lose = 0             # this many answers are lost on the way back
+
+    def handle(self, op: str, fields: dict) -> dict:
+        with self.lock:
+            self.ops.append(op)
+            if op == "hello":
+                return {"ok": True, "version": self.version, "now": self.now_ms(), "address": self.address, "left": self.room}
+            messages = fields.get("messages")
+            if op != "send" or not isinstance(messages, list) or not messages or len(messages) > 10:
+                return {"error": "bad_request"}
+            results = []
+            for message in messages:
+                to = message.get("to") if isinstance(message, dict) else None
+                if not isinstance(to, str) or not ADDRESS.match(to) or to in self.refuse:
+                    results.append("bad_address" if isinstance(to, str) else "failed")
+                elif not isinstance(message.get("text"), str) or not message["text"]:
+                    results.append("failed")
+                elif message.get("id") and message["id"] in self.ids:
+                    results.append("sent")  # already, when it was first asked for
+                elif self.room < 1:
+                    results.append("quota")
+                else:
+                    self.room -= 1
+                    self.sender = str(fields.get("name") or "")
+                    self.sent.append(message)
+                    self.ids.add(message.get("id"))
+                    results.append("sent")
+            if self.lose:  # the messages went, the answer does not arrive
+                self.lose -= 1
+                return {"error": "busy"}
+            return {"ok": True, "results": results, "left": self.room}

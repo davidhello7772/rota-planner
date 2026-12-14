@@ -10,6 +10,7 @@ import { errorText } from './setup.js';
 import { setSession, state } from './state.js';
 import { toast } from './ui.js';
 import { needPen } from './actions.js';
+import { notVerified, scriptSteps, whyAnyone } from './googlescript.js';
 
 /** Whether e-mail is set up, for the screens that offer it (asked once per visit). */
 export async function loadMailInfo() {
@@ -22,31 +23,70 @@ export async function loadMailInfo() {
 
 // ---- Settings › Schedules by e-mail › Sending from Rota Planner ---------------
 
-/** The set-up window: the account that sends, tested before it counts as set up. */
+/**
+ * The set-up window: how to send (a Google script, or a mail server with an app
+ * password), tested before it counts as set up. Built once: choosing the other
+ * way only shows the other part, so nothing typed is lost.
+ */
 function openMailSetup(info, onChange) {
-  const address = textInput(info.address, { type: 'email', placeholder: 'rota@example.org', autocomplete: 'off' });
-  const name = textInput(info.name, { placeholder: 'Rota – name of the centre', autocomplete: 'off' });
+  let method = info.method || 'script';
+  // -- through a Google script
+  const url = textInput(info.url || '', { spellcheck: false, autocomplete: 'off', placeholder: 'https://script.google.com/macros/s/…/exec' });
+  const scriptName = textInput(info.method === 'script' ? info.name : '', { placeholder: 'Rota – name of the centre', autocomplete: 'off' });
+  const result = h('div', { class: 'form-part', role: 'status' });
+  let asked = null;
+  const steps = h('div', { class: 'form-part' });
+  const showSteps = () => {
+    if (asked) return;  // asked for once, when this way of sending is first looked at
+    asked = api.post('/api/mail/script', {});
+    fill(steps, scriptSteps({ account: 'Signed in to the Google account that sends (best one made for the rota)',
+      last: 'Paste that address below, and send a test.', texts: asked,
+      onError: (error) => { asked = null; fill(steps); formError(result, errorText(error)); } }));
+  };
+  const scriptPart = h('div', { class: 'form-part' },
+    h('p', {}, 'Rota Planner sends from your own Google account, through a small script you put there once. No app password is needed, and nothing is sent before you press Send in Publish.'),
+    h('h3', { class: 'form-section' }, 'Once, at Google (about five minutes)'),
+    steps,
+    explain('What is this script?',
+      'A few lines of program that run in your own Google account, and nowhere else. They let Rota Planner send the schedules from your address without an app password.',
+      'The script answers only Rota Planner: every request is signed with a key kept on this computer. It can only send a plain message to one person at a time, with their calendar file. It cannot read your mail, keeps no address, and stops at 400 messages a day. Like any message you send, each one is kept in the account’s Sent folder.'),
+    notVerified('“Send email as you” and “See your primary Google Account email address” (to tell you which address sends).'),
+    whyAnyone(),
+    h('h3', { class: 'form-section' }, 'The script'),
+    field('Address of your Google script', url, 'It ends in /exec. With several computers set up, one script serves them all: paste the same address on each.'),
+    h('div', { class: 'form-grid' }, field('Name people see', scriptName)));
+  // -- through a mail server
+  const address = textInput(info.method === 'smtp' ? info.address : '', { type: 'email', placeholder: 'rota@example.org', autocomplete: 'off' });
+  const name = textInput(info.method === 'smtp' ? info.name : '', { placeholder: 'Rota – name of the centre', autocomplete: 'off' });
   const password = h('input', { class: 'input', type: 'password', autocomplete: 'off', spellcheck: false,
-    placeholder: info.has_password ? 'Kept · paste a new one to replace it' : 'abcd efgh ijkl mnop' });
+    placeholder: info.has_password && info.method === 'smtp' ? 'Kept · paste a new one to replace it' : 'abcd efgh ijkl mnop' });
   const host = textInput(info.host, { autocomplete: 'off', spellcheck: false });
   const port = h('input', { class: 'input num', type: 'number', min: 1, max: 65535, value: info.port });
-  const result = h('div', { class: 'form-part', role: 'status' });
-  const body = h('div', { class: 'form-part setup-window' },
-    h('p', {}, 'Rota Planner sends from a Gmail or Google Workspace account. Nothing is sent before you press Send in Publish.'),
+  const serverPart = h('div', { class: 'form-part' },
+    h('p', {}, 'Rota Planner sends from a Gmail or Google Workspace account, with an app password. Nothing is sent before you press Send in Publish.'),
     h('h3', { class: 'form-section' }, 'Before you start, at Google'),
     h('ol', { class: 'steps-list' },
       h('li', {}, 'The account needs 2-Step Verification (Google Account › Security).'),
       h('li', {}, 'Signed in to that account, open myaccount.google.com/apppasswords, type a name such as “Rota Planner”, and copy the 16-letter code Google shows.')),
     explain('What is an app password?',
       'A 16-letter code that lets one program send e-mail from the account. It is not the account’s password, and it cannot open or change the account’s settings.',
-      'You can cancel it at any time on the same Google page. If Google does not offer that page, your organisation does not allow app passwords, and sending stays off: copy each schedule into your own e-mail as before.'),
+      'You can cancel it at any time on the same Google page. If Google does not offer that page, your organisation does not allow app passwords: send through a Google script instead.'),
     h('h3', { class: 'form-section' }, 'The account'),
     h('div', { class: 'form-grid' }, field('Address that sends', address), field('Name people see', name)),
     field('App password', password, 'Kept on this computer only. Never shown again, never in a backup copy or sent to the other computers.'),
     h('details', { class: 'explain' }, h('summary', {}, 'Another provider than Gmail'),
-      h('div', { class: 'form-grid' }, field('Mail server', host), field('Port', port, '587, or 465'))),
-    result,
-    h('p', { class: 'faint' }, 'When you send, names and shifts travel through this mail provider. People’s addresses are never kept: you give the list each time.'));
+      h('div', { class: 'form-grid' }, field('Mail server', host), field('Port', port, '587, or 465'))));
+  const show = () => {
+    scriptPart.hidden = method !== 'script';
+    serverPart.hidden = method !== 'smtp';
+    if (method === 'script') showSteps();
+  };
+  const body = h('div', { class: 'form-part setup-window' },
+    segmented([{ value: 'script', label: 'A Google script' }, { value: 'smtp', label: 'A mail server' }], method,
+      { label: 'How to send', onchange: (value) => { method = value; fill(result); show(); } }),
+    scriptPart, serverPart, result,
+    h('p', { class: 'faint' }, 'When you send, names and shifts travel through Google (or the mail provider you chose). People’s addresses are never kept: you give the list each time.'));
+  show();
   const test = h('button', { class: 'btn primary', type: 'button' }, 'Save and send a test');
   const remove = h('button', { class: 'btn ghost danger', type: 'button', hidden: !info.has_password }, 'Remove');
   const dialog = openDialog({
@@ -56,9 +96,11 @@ function openMailSetup(info, onChange) {
   });
   test.onclick = async () => {
     test.disabled = true;
-    fill(result, h('p', { class: 'muted' }, 'Connecting to the mail server…'));
+    fill(result, h('p', { class: 'muted' }, method === 'script' ? 'Asking your Google script… (up to half a minute the first time)' : 'Connecting to the mail server…'));
     try {
-      await api.post('/api/mail/save', { account: { address: address.value, name: name.value, password: password.value, host: host.value, port: port.value } });
+      const account = method === 'script' ? { method: 'script', url: url.value, name: scriptName.value }
+        : { address: address.value, name: name.value, password: password.value, host: host.value, port: port.value };
+      await api.post('/api/mail/save', { account });
       const answer = await api.post('/api/mail/test', {});
       dialog.close();
       toast(`It works: a test message was sent to ${answer.sent_to}`);
@@ -111,11 +153,12 @@ export function mailLine() {
         actions: [sendTest, change('Change…')] }));
     } else if (info.has_password) {
       fill(box, statusLine({ iconName: 'message', title: 'Sending from Rota Planner', state: ['Not working', 'warn'],
-        text: `An account is saved (${info.address}) but its test did not work. Open it to see why, try again, or remove it.`,
+        text: info.method === 'script' ? 'A Google script is saved but its test did not work. Open it to see why, try again, or remove it.'
+          : `An account is saved (${info.address}) but its test did not work. Open it to see why, try again, or remove it.`,
         actions: [change('Fix…')] }));
     } else {
       fill(box, statusLine({ iconName: 'message', title: 'Sending from Rota Planner', state: ['Off'],
-        text: 'Optional. Today you copy each message into your own e-mail. With a Gmail account, Rota Planner can send them all at once, each with the person’s calendar file.',
+        text: 'Optional. Today you copy each message into your own e-mail. With a Google account, Rota Planner can send them all at once, each with the person’s calendar file.',
         actions: [change('Set up…')] }));
     }
   };

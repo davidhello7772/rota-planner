@@ -305,21 +305,36 @@ two (see *Several computers* below): each keeps its own copy.
 
 By default you copy each person's schedule into your own e-mail (*Publish ›
 For each person*). Rota Planner can also send them itself, each with the
-person's calendar file, from a Gmail or Google Workspace account:
+person's calendar file, from a Gmail or Google Workspace account. *Settings ›
+Schedules by e-mail › Sending from Rota Planner › Set up…* offers two ways:
 
-1. The account needs 2-Step Verification. Signed in to it, open
-   `myaccount.google.com/apppasswords` and create an **app password** (a
-   16-letter code). If Google does not offer that page, the organisation does
-   not allow app passwords, and this stays off.
-2. *Settings › Schedules by e-mail › Sending from Rota Planner › Set up…*:
-   the address, the code, *Save and send a test*. A test message arrives in the account's own inbox.
+1. **A Google script (no app password).** The window gives a small script to
+   paste once at script.google.com, in the Google account that sends, and
+   the steps to deploy it (about five minutes). Paste its address, which
+   ends in `/exec`, then *Save and send a test*. The script can only send a
+   plain message to one person at a time, with their calendar file: it
+   cannot read the mail, and keeps no address. Google warns that the app is
+   "not verified": it says so of any script made for oneself. With several
+   computers set up, the same address works on each (if this was set up
+   before the computers were connected, press *Remove* on that one and set
+   it up again with the same address).
+2. **Or a mail server, with an app password.** The account needs 2-Step
+   Verification. Signed in to it, open `myaccount.google.com/apppasswords`
+   and create an **app password** (a 16-letter code), then give the address
+   and the code, *Save and send a test*. If Google does not offer that page,
+   the organisation does not allow app passwords: use the Google script.
+
+   Either way a test message arrives in the account's own inbox. Google
+   allows about 100 messages a day from a Gmail account, 1,500 from Google
+   Workspace.
 3. *Publish › For each person › Send by e-mail…*: paste a list of names and
    addresses (the availability form's reply sheet works as it is), check who
    was recognised, choose who to write to (everyone, only where shifts
    changed, only those not e-mailed yet), send.
 
 Addresses are still never kept: you give the list each time. The app password
-stays in a private file on this computer; *Remove* turns sending off again.
+(or the script's key) stays in a private file on this computer; *Remove*
+turns sending off again.
 
 ## Several computers, here or elsewhere
 

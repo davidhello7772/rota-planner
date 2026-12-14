@@ -207,11 +207,28 @@ guessed address; nobody can read one back.
 ## E-mailing schedules (`mail.py`, optional)
 
 Off until an account is saved in Settings › Schedules by e-mail **and** a test message
-went through; until then no code path connects anywhere. The account (address,
-app password, server) is in `mail.json`: private to this computer, never
-exported or synchronised, the password never sent to the screen. The
-connection (`smtplib`) is always encrypted (STARTTLS or SSL) with the
-server's certificate checked.
+went through; until then no code path connects anywhere. Two ways of sending,
+kept in `mail.json` (`"method"`): private to this computer, never exported or
+synchronised, the secret never sent to the screen.
+
+- **A mail server** (`smtp`: address, app password, server). The connection
+  (`smtplib`) is always encrypted (STARTTLS or SSL) with the server's
+  certificate checked.
+- **The coordinator's own Google script** (`script`: its address and key),
+  for accounts where app passwords are not allowed. Same door as the Drive
+  script (`appscript.py`, `scripts/door.gs`: signed requests, one
+  redirection); `scripts/mail.gs` only sends: one plain message to one
+  address at a time (`MailApp`, scope `script.send_mail`), an optional
+  `.ics` file, never Cc or Bcc, a daily limit of its own, nothing kept or
+  logged (Gmail itself keeps each message in the account's Sent folder, as
+  with a mail server). Up to eight messages travel in one call (`Mail._run_script`), as
+  each call costs a second or more; each carries a random number, which the
+  script remembers for a few hours, so a call asked again after a lost
+  answer sends nobody twice. A working set-up keeps its key
+  (`Mail._script_key`: kept, else from the sync key, else made here). Its key is shown inside the script to paste
+  (the set-up window); with several computers set up it is worked out from the sync
+  key (`Sync.mail_link`), so one script serves them all. `tests/
+  mail_script_cases.js` runs the script itself where Node is installed.
 
 People's addresses are still never stored. The coordinator gives a list when
 sending (`mail.read_list` accepts any table or `Name <address>` lines);
