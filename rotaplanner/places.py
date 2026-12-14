@@ -1,6 +1,6 @@
 """Where the computers meet: a place that holds one small file per computer.
 
-Two kinds, with the same few gestures (``list``, ``read``, ``write``,
+Three kinds, with the same few gestures (``list``, ``read``, ``write``,
 ``delete``, ``check``), so that synchronisation (``sync.py``) does not care
 which one it talks to, and another kind can be added later:
 
@@ -9,6 +9,8 @@ which one it talks to, and another kind can be added later:
 * ``WebDavPlace``: a WebDAV server on the internet (Koofr, Nextcloud…), with
   nothing to install. HTTPS with the certificate checked, a user name and an
   app password, no redirect ever followed (the password goes nowhere else).
+* ``DrivePlace``: Google Drive, through the coordinator's own Google script
+  (``appscript.py``): nothing to install, no Drive program needed, any system.
 
 Everything stored there is already encrypted by ``sync.py``; a place only
 sees file names, sizes and times. Problems are raised as ``PlaceError`` with
@@ -18,6 +20,7 @@ a ``kind`` the program can act on and a message for the coordinator.
 from __future__ import annotations
 
 import base64
+import binascii
 import http.client
 import math
 import os
@@ -35,7 +38,7 @@ from urllib.parse import quote, unquote, urlsplit
 from xml.etree import ElementTree
 from xml.parsers import expat as pyexpat
 
-from . import tls
+from . import appscript, tls
 from .xlsx_read import SAFE_EXPAT  # older XML parsers can be made to freeze
 
 # The only names a place is asked about: a computer's data file and its "pen" note.
@@ -79,6 +82,9 @@ class Listing(NamedTuple):
 class FolderPlace:
     kind = "folder"
     local = True  # looking costs nothing: the screens may look at once
+    # Seconds between two rounds of the courier, and while someone is at the screen (every
+    # kind of place says its own).
+    rounds, watched = 20, 20
 
     def __init__(self, folder: str) -> None:
         self.folder = Path(folder)
@@ -196,6 +202,7 @@ def webdav_address(url: str) -> Tuple[str, str, int, str]:
 class WebDavPlace:
     kind = "webdav"
     local = False  # the network: only the background courier ever talks to it
+    rounds, watched = 45, 20
 
     def __init__(self, url: str, user: str, password: str,
                  connect: Optional[Callable[..., Any]] = None, timeout: float = TIMEOUT_SECONDS) -> None:
@@ -233,56 +240,19 @@ class WebDavPlace:
         sent.update(headers or {})
         if body is not None:
             sent["Content-Length"] = str(len(body))
-        connection = None
-        late = threading.Event()
-
-        def cut() -> None:
-            """The whole exchange has a time limit, however slowly the server feeds it."""
-            late.set()
-            try:
-                if connection is not None and connection.sock is not None:
-                    connection.sock.shutdown(socket.SHUT_RDWR)  # wakes a read that is waiting
-                    connection.sock.close()
-            except OSError:
-                pass
-
-        watchdog = threading.Timer(self.timeout * 3 + len(body or b"") / 20_000, cut)
-        watchdog.daemon = True
         try:
-            connection = self._open()
-            watchdog.start()
-            connection.request(method, self.path + quote(name), body=body, headers=sent)
-            response = connection.getresponse()
-            chunks, size = [], 0
-            while True:
-                chunk = response.read1(65536)
-                if late.is_set():
-                    raise PlaceError("offline", "The server answers too slowly.")
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > limit:
-                    raise PlaceError("other", "The server's answer is far too big to be Rota Planner data.")
-                chunks.append(chunk)
-            if late.is_set():
-                raise PlaceError("offline", "The server answers too slowly.")
-            return response.status, response.headers, b"".join(chunks)
+            return tls.fetch(self._open, method, self.path + quote(name), body, sent, limit, self.timeout)
+        except tls.TooSlow:
+            raise PlaceError("offline", "The server answers too slowly.") from None
+        except tls.TooBig:
+            raise PlaceError("other", "The server's answer is far too big to be Rota Planner data.") from None
         except ssl.SSLCertVerificationError:
             raise PlaceError("tls", "The server's security certificate was refused, so nothing was sent. "
                                     "Check the address; a server with a home-made certificate cannot be used.") from None
         except (socket.timeout, TimeoutError):
             raise PlaceError("offline", "The server did not answer in time.") from None
         except (OSError, http.client.HTTPException, ValueError):
-            if late.is_set():
-                raise PlaceError("offline", "The server answers too slowly.") from None
             raise PlaceError("offline", "The server cannot be reached. Is this computer connected to the internet?") from None
-        finally:
-            watchdog.cancel()
-            if connection is not None:
-                try:
-                    connection.close()
-                except OSError:
-                    pass
 
     def _answer(self, method: str, name: str = "", **options: Any) -> Tuple[int, Any, bytes]:
         """``_request``, asked again after a short pause while the server answers that the
@@ -420,6 +390,157 @@ def _parse_listing(body: bytes, folder_path: str) -> Dict[str, Entry]:
 
 
 # --------------------------------------------------------------------------
+# Google Drive, through the coordinator's own Google script
+# --------------------------------------------------------------------------
+
+
+class DrivePlace:
+    """Each call to a Google script costs a second or more, so they are kept few:
+    a listing comes with the content of the files this computer does not have yet
+    (``read`` then asks nothing), and writing or removing a file answers with the
+    listing as it is just after (the ``list`` that follows at once asks nothing).
+    A file's ``signature`` names one version of it: content is only ever given
+    for the version the last listing showed."""
+
+    kind = "gdrive"
+    local = False  # the network: only the background courier ever talks to it
+    # Slower than a WebDAV server's, as Google limits how often a script runs.
+    rounds, watched = 60, 30
+    MAX_BYTES = 25_000_000  # what the script carries comfortably (in base64, inside JSON)
+    DRIVE_VERSION = 2       # the script's own (``VERSION`` in scripts/drive.gs)
+    # A script asleep for a while takes up to half a minute to wake, then talks to Drive: wait longer.
+    WAIT_SECONDS = 75
+    WITH_BYTES = 6_500_000  # an answer with a listing: the contents that come along (the script's ``WITH_ALL``)
+    KEPT_BYTES = 64_000     # a small file (the pen's notes) is kept from one listing to the next, while it is that version
+                            # (a larger one, only until it was asked for)
+    FRESH_SECONDS = 20      # content that came with a listing is given for this long after it
+    READY_SECONDS = 2       # the listing that came back with a write is the answer to a ``list`` asked within this
+
+    def __init__(self, url: str, link: str, connect: Optional[Callable[..., Any]] = None,
+                 timeout: float = WAIT_SECONDS) -> None:
+        try:
+            self.script = appscript.Script(url, link, connect=connect, timeout=timeout)
+        except appscript.ScriptError as error:
+            raise PlaceError(error.kind, str(error)) from None
+        self.url = self.script.url
+        self._lock = threading.Lock()
+        self._entries: Dict[str, Entry] = {}             # the last listing
+        self._taken = 0.0                                # when it came (this computer's steady clock)
+        self._kept: Dict[str, Tuple[str, bytes]] = {}    # name -> (signature, content) of files in it
+        self._given: set = set()                         # the names whose kept content was asked for (``read``)
+        self._have: Dict[str, str] = {}                  # name -> signature of the versions already received or sent
+        self._ready: Optional[Tuple[float, Listing]] = None
+
+    def describe(self) -> Dict[str, Any]:
+        """Never the key."""
+        return {"kind": "gdrive", "url": self.url, "label": "Google Drive (your Rota Planner script)"}
+
+    def _call(self, op: str, fields: Optional[Dict[str, Any]] = None, limit: int = MAX_LISTING_BYTES) -> Dict[str, Any]:
+        try:
+            return self.script.call(op, fields, limit)
+        except appscript.ScriptError as error:
+            raise PlaceError(error.kind, str(error), error.retry_after) from None
+
+    def _listed(self, op: str, fields: Dict[str, Any], ready: bool = False) -> Listing:
+        """A call that answers with the listing (and the contents not had yet)."""
+        with self._lock:
+            fields = dict(fields, known=dict(self._have))
+        answer = self._call(op, fields, limit=appscript.answer_limit(self.WITH_BYTES) + MAX_LISTING_BYTES)
+        files: Dict[str, Entry] = {}
+        items = answer.get("files")
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict):
+                continue
+            name, ident, modified, size = item.get("name"), item.get("id"), item.get("modified"), item.get("size")
+            if (not isinstance(name, str) or not NAME.match(name) or not isinstance(ident, str) or len(ident) > 200
+                    or not _number(modified) or not isinstance(size, int) or size < 0):
+                continue
+            files[name] = Entry(f"{ident}|{int(modified)}|{size}", float(modified) / 1000, size)
+        now = answer.get("now")
+        listing = Listing(files, float(now) / 1000 if _number(now) else time.time())
+        contents = answer.get("contents")
+        with self._lock:
+            # Kept while it is that version: a small file for good, a large one until it was asked for
+            # (it came with a listing the courier only looked at for its own files: wanted at the next).
+            kept = {name: held for name, held in self._kept.items()
+                    if name in files and files[name].signature == held[0]
+                    and (len(held[1]) <= self.KEPT_BYTES or name not in self._given)}
+            self._given &= set(kept)
+            have = {name: signature for name, signature in self._have.items()
+                    if name in files and files[name].signature == signature}
+            for name, text in (contents.items() if isinstance(contents, dict) else ()):
+                if name not in files or not isinstance(text, str):
+                    continue
+                try:
+                    kept[name] = (files[name].signature, base64.b64decode(text.encode("ascii"), validate=True))
+                except (UnicodeEncodeError, binascii.Error):
+                    continue  # not a file: asked for again by itself, and said then
+                have[name] = files[name].signature
+                self._given.discard(name)
+            written = fields.get("name") if op == "write" else None
+            if written in files:
+                have[written] = files[written].signature  # this computer's own: never sent back
+            self._entries, self._kept, self._have, self._taken = files, kept, have, time.monotonic()
+            self._ready = (self._taken, listing) if ready else None
+        return listing
+
+    def list(self) -> Listing:
+        with self._lock:
+            ready, self._ready = self._ready, None
+        if ready is not None and time.monotonic() - ready[0] <= self.READY_SECONDS:
+            return ready[1]  # taken by Google just after this computer's own write: nothing newer to ask for
+        return self._listed("list", {})
+
+    def read(self, name: str, limit: int = MAX_FILE_BYTES) -> bytes:
+        _named(name)
+        with self._lock:
+            entry, held = self._entries.get(name), self._kept.get(name)
+            fresh = time.monotonic() - self._taken <= self.FRESH_SECONDS
+        if entry is not None and held is not None and held[0] == entry.signature and fresh:
+            content = held[1]  # came with the listing
+            with self._lock:
+                self._given.add(name)
+        else:
+            answer = self._call("read", {"name": name}, limit=appscript.answer_limit(limit))
+            data = answer.get("data")
+            if not isinstance(data, str):
+                raise PlaceError("other", "The Google script gave back something that is not a file.")
+            try:
+                content = base64.b64decode(data.encode("ascii"), validate=True)
+            except (UnicodeEncodeError, binascii.Error):
+                raise PlaceError("other", "The Google script gave back something that is not a file.") from None
+            with self._lock:
+                if entry is not None and self._entries.get(name) == entry:
+                    self._have[name] = entry.signature  # not sent again with the next listing
+                    if len(content) <= self.KEPT_BYTES:
+                        self._kept[name] = (entry.signature, content)
+        if len(content) > limit:
+            raise PlaceError("other", "A file in Google Drive is far too big to be Rota Planner data.")
+        return content
+
+    def write(self, name: str, data: bytes) -> None:
+        _named(name)
+        if len(data) > self.MAX_BYTES:
+            raise PlaceError("full", "The data is too large for the Google script (more than 25 MB).")
+        self._listed("write", {"name": name, "data": base64.b64encode(data).decode("ascii")}, ready=True)
+
+    def delete(self, name: str) -> None:
+        _named(name)
+        self._listed("delete", {"name": name}, ready=True)
+
+    def check(self) -> None:
+        """The script answers, is this version, and can write, read and remove in its folder
+        (it tries that itself: one call)."""
+        if self._call("check").get("version") != self.DRIVE_VERSION:
+            raise PlaceError("other", "The Google script is another version than this program's. Paste the script "
+                                      "shown in Rota Planner again and deploy a new version.")
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
+# --------------------------------------------------------------------------
 # From the saved settings
 # --------------------------------------------------------------------------
 
@@ -431,4 +552,6 @@ def make(settings: Dict[str, Any], connect: Optional[Callable[..., Any]] = None)
         return WebDavPlace(settings.get("url", ""), settings.get("user", ""), settings.get("password", ""), connect=connect)
     if kind == "folder":
         return FolderPlace(settings.get("folder", ""))
+    if kind == "gdrive":
+        return DrivePlace(settings.get("url", ""), settings.get("link", ""), connect=connect)
     raise PlaceError("other", "Unknown kind of meeting place.")

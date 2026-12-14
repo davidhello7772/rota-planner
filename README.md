@@ -332,10 +332,19 @@ each with its own copy, from anywhere:
      example at Koofr (10 GB free): the folder's address
      (`https://app.koofr.net/dav/Koofr/Rota Planner/`), the account's e-mail,
      and an **app password** made in Koofr › Preferences › Password.
-   - or *A shared folder* already on every computer (Google Drive, Synology
-     Drive, a network folder).
+   - or *Google Drive*, through a small script in your own Google account
+     (nothing to install on the computers, no Google password typed in Rota
+     Planner): the window gives the script to paste at script.google.com and
+     the steps to deploy it, once for all the computers (about five minutes;
+     best with a Google account made for the rota). Then paste its address,
+     which ends in `/exec`. The script answers only your computers and only
+     reaches the files it made itself. Google warns that the app is "not
+     verified": it says so of any script made for oneself.
+   - or *A shared folder* already on every computer (Synology Drive, a
+     network folder, or Google Drive's own program).
 2. **On each other computer**: *Join the others*, the same address, and the
-   pairing code. A computer with no data yet offers this on its first screen
+   pairing code (through Google Drive: *It was made on another computer*,
+   the script's address and the pairing code). A computer with no data yet offers this on its first screen
    (*Connect to existing data*); everything arrives at once.
 
 Then:
@@ -374,9 +383,9 @@ the internet for three things only, each optional: looking once a day
 whether a newer version exists (nothing about your data is sent; it can be
 turned off in Settings › The program › Version and updates); the e-mail if you set it up
 (that mail server only, when you press Send); and other computers if you set
-them up (a sealed copy goes to the server or shared folder you chose, which
-cannot read it; Rota Planner talks to that server in the background, and to
-nothing else; comments of a finished month never go there). E-mail
+them up (a sealed copy goes to the server, the Google Drive or the shared
+folder you chose, which cannot read it; Rota Planner talks to that server, or
+to your own Google script, in the background, and to nothing else; comments of a finished month never go there). E-mail
 addresses are never kept: only a fingerprint that recognises an address in
 the form's replies but cannot be read back. Notes on a person and on a shift
 are for practical matters only, never health. Comments left with availability replies can be private:

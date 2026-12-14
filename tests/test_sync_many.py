@@ -1,8 +1,11 @@
-"""Several computers, through a shared folder or a (pretend) WebDAV server:
-who has the newest version, working offline, a backup put back, the pen."""
+"""Several computers, through a shared folder, a (pretend) WebDAV server or a
+(pretend) Google script: who has the newest version, working offline, a
+backup put back, the pen."""
 
+import base64
 import json
 import random
+import re
 import shutil
 import tempfile
 import threading
@@ -14,10 +17,13 @@ from pathlib import Path
 
 from rotaplanner import places, sync as sy
 from rotaplanner.model import Assignment, PersonAvailability
+from rotaplanner.places import DrivePlace
 from rotaplanner.store import Store
 from rotaplanner.sync import PenError, Sync, SyncError
 
 from . import helpers as h
+from .appscript_fake import URL as DRIVE_URL
+from .appscript_fake import FakeScript
 from .webdav_server import PASSWORD, USER, WebDavServer
 
 DECEMBER, PEOPLE = "months/2026-12.json", "people.json"
@@ -62,10 +68,16 @@ class Computers(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         base = Path(self.tmp.name)
         self.today = date(2026, 11, 20)
+        connect = None
         if self.kind == "webdav":
             self.server = WebDavServer()
             self.addCleanup(self.server.close)
             self.place = {"kind": "webdav", "url": self.server.url, "user": USER, "password": PASSWORD}
+        elif self.kind == "gdrive":
+            self.server = FakeScript()
+            self.addCleanup(self.server.close)
+            self.place = {"kind": "gdrive", "url": DRIVE_URL}
+            connect = self.server.connect
         else:
             (base / "shared").mkdir()
             self.place = str(base / "shared")
@@ -75,8 +87,12 @@ class Computers(unittest.TestCase):
             store.root.mkdir()
             if index == 0:
                 fill(store)
-            one = Sync(store, today=lambda: self.today)
+            one = Sync(store, today=lambda: self.today, connect=connect)
             if index == 0:
+                if self.kind == "gdrive":
+                    # As the coordinator does: the script shown is pasted into Google, then set up.
+                    self.script = one.drive_script()["script"]
+                    self.server.key = re.search(r"var KEY = '([0-9a-f]{64})';", self.script).group(1)
                 self.code = one.start(name, self.place)
             else:
                 one.join(name, self.place, self.code)
@@ -404,6 +420,96 @@ class WebDavTest(Computers):
         self.assertEqual(len(self.server.files), 2)
         self.assertFalse((self.stores[2].root / "sync.json").exists())
         self.assertEqual(len(self.stores[2].load_people()), 4)  # the data stays
+
+
+class GoogleDriveTest(Computers):
+    kind = "gdrive"
+
+    def test_through_a_google_script(self):
+        self.settle()
+        self.note(0, "through Google")
+        self.settle()
+        self.assertEqual([s.load_people()[0].note for s in self.stores], ["through Google"] * 3)
+        self.assertTrue(all(name.endswith(".rpsync") for name in self.server.files))
+        stored = b"".join(base64.b64decode(text) for text, _, _ in self.server.files.values())
+        self.assertNotIn(b"through Google", stored)  # sealed
+        status = self.a.status()
+        self.assertEqual(status["place"]["kind"], "gdrive")
+        for one in self.syncs:  # the script's key is never shown, nor sent: only signatures travel
+            self.assertNotIn(self.server.key, json.dumps(one.status()))
+        self.assertNotIn(self.server.key.encode(), b"".join(r[3] for r in self.server.requests))
+        self.assertEqual(set(self.server.hosts), {"script.google.com", "script.googleusercontent.com"})
+
+    def test_every_computer_works_out_the_same_key(self):
+        self.assertFalse(self.a.pending_path.exists())  # the code made for the script is now the pairing code
+        self.assertEqual(self.code, self.a.code())      # shown grouped by four, like any pairing code
+        self.assertRegex(self.code, r"^(\w{4}-){4}\w{4}$")
+        self.assertEqual(self.b.drive_script()["script"], self.script)
+        self.assertEqual(Sync(self.stores[2]).drive_script(self.code)["script"], self.script)
+        self.assertIn('"https://www.googleapis.com/auth/drive.file"', self.a.drive_script()["manifest"])
+
+    def test_a_round_is_one_or_two_calls(self):
+        """Each call to Google costs a second or more: what changed comes with the
+        listing, and the listing comes back with what is written."""
+        self.settle()
+        ops = self.server.ops
+        ops.clear()
+        self.a.exchange()
+        self.assertEqual(ops, ["list"])
+        ops.clear()
+        self.note(0, "a change")
+        self.a.exchange()
+        self.assertEqual(ops, ["list", "write"])
+        ops.clear()
+        self.b.exchange()
+        self.assertEqual(ops, ["list"])  # the other computer's new file came with it
+        self.b.apply_automatic()
+        self.assertEqual(self.stores[1].load_people()[0].note, "a change")
+        self.settle()
+        time.sleep(DrivePlace.READY_SECONDS + 0.1)  # a while later
+        ops.clear()
+        self.b.take_pen(pressed=True)
+        self.assertEqual(ops, ["list", "write", "write"])  # look, "I am taking it", "I hold it"
+        self.assertTrue(self.b.pen()["mine"])
+        self.a.exchange()
+        self.assertTrue(self.a.pen()["read_only"])
+
+    def test_a_slower_pace_than_a_server(self):
+        self.assertFalse(self.a.local)
+        self.assertGreater(self.a._place.rounds, places.WebDavPlace.rounds)
+        self.assertGreater(self.a._place.watched, places.WebDavPlace.watched)
+
+    def test_joining_without_the_pairing_code_says_so(self):
+        fresh = Store(Path(self.tmp.name) / "fresh")
+        fresh.root.mkdir()
+        late = Sync(fresh, today=lambda: self.today, connect=self.server.connect)
+        with self.assertRaises(SyncError) as caught:
+            late.test_place(self.place)
+        self.assertIn("pairing code", str(caught.exception))
+        self.assertFalse(late.pending_path.exists())  # no code is made for a script that is not made here
+        self.assertEqual(late.test_place(self.place, self.code)["kind"], "gdrive")
+        # Even on the computer the script was made on, if it says the script was made elsewhere.
+        with self.assertRaises(SyncError) as caught:
+            self.a.test_place(self.place, joining=True)
+        self.assertIn("pairing code", str(caught.exception))
+
+    def test_two_windows_are_shown_the_same_script(self):
+        fresh = Store(Path(self.tmp.name) / "fresh")
+        fresh.root.mkdir()
+        first = Sync(fresh, today=lambda: self.today)
+        scripts, threads = [], [threading.Thread(target=lambda: scripts.append(first.drive_script()["script"])) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(len(set(scripts)), 1)
+
+    def test_a_script_with_another_key(self):
+        self.settle()
+        self.server.key = "cd" * 32
+        self.note(0, "not sent")
+        self.assertFalse(self.a.exchange()["ok"])
+        self.assertIn("another key", self.a.status()["problem"])
 
 
 class PenTest(Computers):

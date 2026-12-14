@@ -80,7 +80,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import places, transfer
+from . import appscript, places, transfer
 from .availability import scrub_comments
 from .model import SCHEMA_VERSION, Person
 from .store import Store, StoreError, migrate, write_private_json
@@ -89,6 +89,12 @@ Json = Dict[str, Any]
 Vector = Dict[str, int]
 
 STATE_FILE = "sync.json"
+# The pairing code made for a Google script before the first computer is set up (this
+# computer only, never exported): the script shown holds a key worked out from it.
+PENDING_FILE = "sync-pending.json"
+DRIVE_PURPOSE = b"drive link"
+NO_CODE = ("Type the pairing code shown on a computer already set up (Settings › Several computers › Add a computer). "
+           "On the first computer, choose “Make the script now”.")
 CACHE_FOLDER = "sync-cache"       # the others' files as received (still sealed), and this computer's ready to leave
 OUTBOX = "outbox.rpsync"
 PEN_NAME = re.compile(r"^pen-(c-[0-9a-f]{12})\.rpsync\Z")
@@ -105,9 +111,9 @@ ASK_LIVE_SECONDS = 150            # a request counts this long after it was last
 CLOCKS_SECONDS = 2                # two computers' readings of the place's clock may differ this much (to the second)
 OFFLINE_TRUSTED_SECONDS = 30       # "no connection" is believed for this long before trying again for the pen
 ALONE_TRUSTED_SECONDS = 90         # "no other computer" is believed for this long after looking
-LOCAL_SECONDS, SERVER_SECONDS, IDLE_SECONDS = 20, 45, 30   # between two rounds of the courier
+IDLE_SECONDS = 30                                          # between two looks of the courier while not set up
+                                                           # (once set up, the place says its own pace: ``rounds``)
 BACKOFF_MIN, BACKOFF_MAX = 15, 300                         # ... when the place does not answer
-WATCHED_SECONDS = 20                                       # ... while someone is at the screen
 STOP_WAIT_SECONDS = 30                                     # "Stop synchronising" waits this long for a round to end
 GROUP_SECONDS = 4                                          # changes made in a row are sent together
 ROUTINE_COPIES, CHOICE_COPIES = 20, 30                     # safety copies kept before a taking
@@ -453,6 +459,7 @@ class Sync:
                  connect: Optional[Callable[..., Any]] = None) -> None:
         self.store = store
         self.path = store.root / STATE_FILE
+        self.pending_path = store.root / PENDING_FILE
         self.cache = store.root / CACHE_FOLDER
         self.today = today
         self.lock = threading.RLock()   # this computer's state and files
@@ -523,14 +530,18 @@ class Sync:
 
     # -- setting up ----------------------------------------------------------
 
-    def _settings(self, place: Any) -> Json:
+    def _settings(self, place: Any, code: str = "") -> Json:
         """Place settings from what the screen sends: a folder path, or a dictionary.
-        A WebDAV password left empty means "the one already kept" (same server, same user)."""
+        A WebDAV password left empty means "the one already kept" (same server, same user).
+        A Google script's key comes from the pairing code (``code``, else the one made
+        for the script, else this computer's own key once set up)."""
         if not isinstance(place, dict):
             return {"kind": "folder", "folder": str(place or "").strip()}
         kind = str(place.get("kind") or "folder")
         if kind == "folder":
             return {"kind": "folder", "folder": str(place.get("folder") or "").strip()}
+        if kind == "gdrive":
+            return {"kind": "gdrive", "url": str(place.get("url") or "").strip(), "link": self._drive_link(code)}
         settings = {"kind": "webdav", "url": str(place.get("url") or "").strip(), "user": str(place.get("user") or "").strip(),
                     "password": str(place.get("password") or "")}
         kept = (self.state or {}).get("place") or {}
@@ -551,6 +562,9 @@ class Sync:
                     raise places.PlaceError("folder", "Give the full path of the shared folder, for example "
                                                       "/home/you/Google Drive/Rota or G:\\My Drive\\Rota.")
                 settings = dict(settings, folder=str(Path(settings["folder"]).expanduser()))
+            elif settings["kind"] == "gdrive":
+                if not settings["url"]:
+                    raise places.PlaceError("other", "Paste the address of your Google script (it ends in /exec).")
             elif not settings["user"] or not settings["password"]:
                 raise places.PlaceError("auth", "Give the user name and the app password of the account on the server.")
             place = places.make(settings, connect=self._connect)
@@ -567,9 +581,53 @@ class Sync:
         place.settings = settings
         return place
 
-    def test_place(self, place: Any) -> Json:
-        """Can this computer use that place? (Set-up: "Test the connection".)"""
-        return self._checked_place(self._settings(place)).describe()
+    def test_place(self, place: Any, code: str = "", joining: bool = False) -> Json:
+        """Can this computer use that place? (Set-up: "Test the connection".)
+        ``joining``: through a Google script made on another computer, whose key
+        comes from the pairing code: it has to be typed first."""
+        if joining and not code:
+            raise SyncError(NO_CODE)
+        return self._checked_place(self._settings(place, code)).describe()
+
+    # -- Google Drive: the script to paste -------------------------------------
+
+    def _pending_code(self, make: bool = False) -> str:
+        """The pairing code made for a Google script before setting up ("" if none).
+        One at a time: two windows asking at once must be shown the same script."""
+        with self.lock:
+            try:
+                code = normalise_code(json.loads(self.pending_path.read_text(encoding="utf-8"))["code"])
+            except (OSError, ValueError, KeyError, TypeError, SyncError):
+                code = ""
+            if not code and make:
+                code = normalise_code(new_code())
+                write_private_json(self.pending_path, {"code": code})
+            return code
+
+    def _drive_link(self, code: str = "", make: bool = False) -> str:
+        """The Google script's key: worked out from the pairing code, so that every
+        computer that has the code has it, and the sync key cannot be found from it.
+        Without a code: this computer's own key once set up, else the code made for
+        the script shown here (``make``: made now, for the first computer)."""
+        if code:
+            key = derive_key(code)
+        else:
+            with self.lock:
+                key = self._key
+            if key is None:
+                pending = self._pending_code(make=make)
+                if not pending:
+                    raise SyncError(NO_CODE)  # nothing to sign with: no script was made here, and no code typed
+                key = derive_key(pending)
+        return appscript.derived_key(key, DRIVE_PURPOSE)
+
+    def drive_script(self, code: str = "") -> Json:
+        """The Google script to paste and its settings, holding the key for this
+        pairing code (typed on another computer; made now on the first one)."""
+        if code:
+            normalise_code(code)
+        return {"script": appscript.script_text("drive", self._drive_link(code, make=True)),
+                "manifest": appscript.manifest_text("drive")}
 
     def _begin(self, name: str, place: Any, code: str) -> None:
         with self.lock:
@@ -577,7 +635,7 @@ class Sync:
                 # A new identity would leave this computer's old file behind, read as one more computer.
                 raise SyncError("Synchronisation is already set up: stop it first to set it up again.")
         key = derive_key(code)
-        checked = self._checked_place(self._settings(place))
+        checked = self._checked_place(self._settings(place, code))
         with self.lock:
             if self.state is not None:
                 raise SyncError("Synchronisation is already set up: stop it first to set it up again.")
@@ -591,11 +649,14 @@ class Sync:
             self._key, self._place, self._parsed, self._own_checked = key, checked, {}, True
             self._wipe_cache()
             self._save()
+            self.pending_path.unlink(missing_ok=True)
         self.exchange(force=True)
 
     def start(self, name: str, place: Any) -> str:
-        """First computer: make the pairing code (shown to type on the others)."""
-        code = new_code()
+        """First computer: make the pairing code (shown to type on the others), or
+        take the one a Google script was made for."""
+        code = self._pending_code()
+        code = "-".join(code[i:i + 4] for i in range(0, len(code), 4)) if code else new_code()
         self._begin(name, place, code)
         return code
 
@@ -839,7 +900,8 @@ class Sync:
     def watched(self) -> None:
         """Someone is looking at the screen: look at the server more often than
         when nobody is (who is editing, what arrived), without ever waiting for it."""
-        if not self.local and time.time() - self._last_round > WATCHED_SECONDS:
+        place = self._place
+        if place is not None and not place.local and time.time() - self._last_round > place.watched:
             self._wake.set()
 
     def publish(self, force: bool = False) -> bool:
@@ -1535,7 +1597,8 @@ class Sync:
                 elif result["ok"] and self.asking() and not self.pen().get("stale"):
                     wait = ASKING_SECONDS  # not while it has gone quiet: that may last all night
                 elif result["ok"]:
-                    wait = LOCAL_SECONDS if self.local else SERVER_SECONDS
+                    place = self._place  # may be gone since the round: "Stop synchronising"
+                    wait = place.rounds if place is not None else IDLE_SECONDS
                 else:
                     retry = float(self.connection.get("retry") or 0)
                     slow = self.connection.get("kind") in SETTINGS_KINDS

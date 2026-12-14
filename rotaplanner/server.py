@@ -179,6 +179,7 @@ def build_routes(app: App) -> List[Route]:
         ("POST", r"/api/sync/apply", unlocked(lambda q, b: app.sync_choose(b))),
         ("POST", r"/api/sync/setup", unlocked(lambda q, b: app.sync_setup(b))),
         ("POST", r"/api/sync/test", unlocked(lambda q, b: app.sync_test(b))),
+        ("POST", r"/api/sync/drive-script", unlocked(lambda q, b: app.sync_drive_script(b))),
         ("POST", r"/api/sync/check", unlocked(lambda q, b: app.sync_check(b))),
         ("POST", r"/api/sync/options", unlocked(lambda q, b: app.sync_options(b))),
         ("POST", r"/api/sync/forget", unlocked(lambda q, b: app.sync_forget(b))),

@@ -1836,7 +1836,14 @@ class App:
 
     def sync_test(self, body: Json) -> Json:
         """"Test the connection": can this computer use that meeting place?"""
-        return {"ok": True, "place": self.sync.test_place(body.get("place"))}
+        return {"ok": True, "place": self.sync.test_place(body.get("place"), str(body.get("code") or ""),
+                                                          joining=bool(body.get("joining")))}
+
+    def sync_drive_script(self, body: Json) -> Json:
+        """The Google script to paste for Google Drive, and its settings (``appsscript.json``).
+        Its key comes from the pairing code: the one typed (another computer), else
+        this computer's, else one made now for the first computer."""
+        return {"ok": True, **self.sync.drive_script(str(body.get("code") or ""))}
 
     def sync_setup(self, body: Json) -> Json:
         """Start (make a pairing code), join (type it), rename this computer, or meet elsewhere."""

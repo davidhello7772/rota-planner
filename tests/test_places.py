@@ -1,14 +1,17 @@
-"""The meeting places: a shared folder and a WebDAV server (a pretend one, on
-this computer), and what each says when something is wrong."""
+"""The meeting places: a shared folder, a WebDAV server and Google Drive
+through a Google script (pretend ones, on this computer), and what each says
+when something is wrong."""
 
+import json
 import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
 
 from rotaplanner import places
-from rotaplanner.places import FolderPlace, PlaceError, WebDavPlace
+from rotaplanner.places import DrivePlace, FolderPlace, PlaceError, WebDavPlace
 
+from .appscript_fake import KEY, URL, FakeScript
 from .webdav_server import PASSWORD, USER, WebDavServer
 
 A, B = "rota-c-0123456789ab.rpsync", "pen-c-ba9876543210.rpsync"
@@ -208,3 +211,141 @@ class WebDavPlaceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DrivePlaceTest(unittest.TestCase):
+    def setUp(self):
+        self.google = FakeScript()
+        self.addCleanup(self.google.close)
+        self.place = DrivePlace(URL, KEY, connect=self.google.connect, timeout=3)
+
+    def kind(self, gesture):
+        with self.assertRaises(PlaceError) as caught:
+            gesture()
+        return caught.exception.kind
+
+    def test_gestures(self):
+        self.place.check()
+        self.assertEqual(self.google.files, {})  # the trial file is gone
+        self.place.write(A, b"one")
+        self.place.write(B, b"pen")
+        listing = self.place.list()
+        self.assertEqual(sorted(listing.files), sorted([A, B]))
+        self.assertEqual(listing.files[A].size, 3)
+        self.assertAlmostEqual(listing.files[A].modified, listing.now, delta=5)
+        first = listing.files[A].signature
+        self.place.write(A, b"\x00\xffbinary")
+        self.assertNotEqual(self.place.list().files[A].signature, first)
+        self.assertEqual(self.place.read(A), b"\x00\xffbinary")
+        self.place.delete(A)
+        self.place.delete(A)
+        self.assertEqual(list(self.place.list().files), [B])
+        self.assertEqual(self.kind(lambda: self.place.read(A)), "missing")
+        for gesture in (lambda: self.place.write("other.txt", b"x"), lambda: self.place.read("../x")):
+            with self.assertRaises(PlaceError):
+                gesture()
+
+    def test_googles_clock_is_used(self):
+        self.google.skew = 3 * 3600
+        self.place.write(A, b"x")
+        listing = self.place.list()
+        self.assertAlmostEqual(listing.now - listing.files[A].modified, 0, delta=5)
+
+    def test_answers_that_cannot_be_trusted(self):
+        self.google.files["notes.txt"] = ("eA==", 1, "id1")  # not a Rota Planner name: never listed
+        self.google.files[A] = ("not base64!", 1, "id2")
+        self.assertEqual(list(self.place.list().files), [A])
+        self.assertEqual(self.kind(lambda: self.place.read(A)), "other")
+        self.google.files[A] = ("eHh4eA==", 1, "id2")
+        self.assertEqual(self.kind(lambda: self.place.read(A, limit=2)), "other")
+
+    def test_sizes_and_versions(self):
+        with unittest.mock.patch.object(DrivePlace, "MAX_BYTES", 10):
+            self.assertEqual(self.kind(lambda: self.place.write(A, b"x" * 11)), "full")
+        self.google.version = 1
+        self.assertEqual(self.kind(self.place.check), "other")
+
+    def test_few_calls(self):
+        """Each call to Google costs a second or more: a round is one or two of them."""
+        other = DrivePlace(URL, KEY, connect=self.google.connect, timeout=3)
+        self.place.check()
+        self.assertEqual(self.google.ops, ["check"])  # the script tries writing and reading itself
+        other.write(A, b"rota of another computer")
+        other.write(B, b"its pen note")
+        self.google.ops.clear()
+        listing = self.place.list()
+        self.assertEqual((self.place.read(A), self.place.read(B)), (b"rota of another computer", b"its pen note"))
+        self.assertEqual(self.google.ops, ["list"])  # what changed came with the listing
+        self.google.ops.clear()
+        mine = "rota-c-ffffffffffff.rpsync"
+        self.place.write(mine, b"mine")
+        after = self.place.list()
+        self.assertEqual(self.google.ops, ["write"])  # the listing came back with the write
+        self.assertEqual(sorted(after.files), sorted([A, B, mine]))
+        self.assertEqual(after.files[A], listing.files[A])
+        self.assertEqual(self.place.read(B), b"its pen note")  # a small file is kept while it is that version
+        self.assertEqual(self.google.ops, ["write"])
+        self.place.list()
+        self.assertEqual(self.google.ops, ["write", "list"])  # only once: the next listing is asked for
+        asked = json.loads(json.loads(self.google.requests[-2][3])["body"])
+        self.assertEqual(sorted(asked["known"]), sorted([A, B, mine]))  # it has them all: none is sent again
+
+    def test_content_is_only_given_for_the_version_listed(self):
+        other = DrivePlace(URL, KEY, connect=self.google.connect, timeout=3)
+        other.write(B, b"first")
+        self.place.list()
+        other.write(B, b"second")
+        self.assertEqual(self.place.read(B), b"first")  # as listed: the listing and the content agree
+        self.assertNotEqual(self.place.list().files[B].signature, "")
+        self.assertEqual(self.place.read(B), b"second")
+        self.google.ops.clear()
+        with unittest.mock.patch.object(DrivePlace, "FRESH_SECONDS", -1):  # a listing from a while ago
+            self.assertEqual(self.place.read(B), b"second")
+        self.assertEqual(self.google.ops, ["read"])
+        other.delete(B)
+        self.place.list()
+        self.assertEqual(self.kind(lambda: self.place.read(B)), "missing")
+
+    def test_large_content_that_came_with_a_write_waits_for_the_next_round(self):
+        """Another computer's file changed while this one was sending: its content came
+        back with the write, and is still there when the next round asks for it."""
+        other = DrivePlace(URL, KEY, connect=self.google.connect, timeout=3)
+        large = b"y" * (DrivePlace.KEPT_BYTES + 1)
+        other.write(A, large)
+        self.place.write(B, b"mine")      # the answer carries the listing, and the other's file
+        self.place.list()                 # ... which the courier only looks at for its own names
+        self.google.ops.clear()
+        self.place.list()                 # the next round
+        self.assertEqual(self.place.read(A), large)
+        self.assertEqual(self.google.ops, ["list"])
+        self.place.list()                 # once asked for, a large file is no longer kept
+        with unittest.mock.patch.object(DrivePlace, "FRESH_SECONDS", 0):
+            self.assertEqual(self.place._kept.get(A), None)
+
+    def test_a_listing_after_a_write_is_only_used_at_once(self):
+        self.place.write(A, b"x")
+        with unittest.mock.patch.object(DrivePlace, "READY_SECONDS", -1):
+            self.place.list()
+        self.assertEqual(self.google.ops, ["write", "list"])
+        self.place.delete(A)
+        self.assertEqual(self.place.list().files, {})
+        self.assertEqual(self.google.ops, ["write", "list", "delete"])
+
+    def test_a_large_file_is_asked_for_by_itself(self):
+        other = DrivePlace(URL, KEY, connect=self.google.connect, timeout=3)
+        with unittest.mock.patch("tests.appscript_fake.WITH_ONE", 100):
+            other.write(A, b"x" * 500)
+            self.google.ops.clear()
+            self.assertAlmostEqual(self.place.list().files[A].size, 500, delta=2)
+            self.assertEqual(self.place.read(A), b"x" * 500)
+            self.assertEqual(self.google.ops, ["list", "read"])
+            self.place.list()
+            asked = json.loads(json.loads(self.google.requests[-2][3])["body"])
+            self.assertEqual(list(asked["known"]), [A])  # read by itself: known from then on
+
+    def test_the_key_is_never_described(self):
+        self.assertNotIn(KEY, str(self.place.describe()))
+        made = places.make({"kind": "gdrive", "url": URL, "link": KEY}, connect=self.google.connect)
+        self.assertEqual((made.kind, made.url), ("gdrive", URL))
+        self.assertEqual(self.kind(lambda: places.make({"kind": "gdrive", "url": "https://example.org/x", "link": KEY})),
+                         "other")

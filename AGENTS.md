@@ -20,13 +20,15 @@ a Google Sheet. The user is not a programmer.
    never by connecting to the server. Do not add a way in from the network
    (no password screen, no other addresses). The only data that leaves
    the data folder is the **sealed** sync file (and the pen note), put in the
-   place the coordinator chose: a shared folder, or a WebDAV server. There
+   place the coordinator chose: a shared folder, a WebDAV server, or their
+   Google Drive through their own Google script. There
    are three outgoing connections, all optional. Two go to a server the
    coordinator set up, encrypted with the certificate checked (`tls.py`):
    the e-mail (`mail.py`), only when they press Test or Send (names and
-   shifts then pass through that provider); and the WebDAV server
-   (`places.py`), talked to in the background by the courier (`sync.py`),
-   which only ever receives sealed files. The third asks the program's own
+   shifts then pass through that provider); and the meeting place
+   (`places.py`: the WebDAV server, or the coordinator's own script at
+   script.google.com, `appscript.py`), talked to in the background by the
+   courier (`sync.py`), which only ever receives sealed files. The third asks the program's own
    repository on GitHub whether a newer version exists (`updates.py`: a
    `git fetch`, once a day unless turned off in Settings, or on "Check now");
    it sends nothing about the data, and nothing is ever installed without
@@ -73,6 +75,11 @@ a Google Sheet. The user is not a programmer.
    `mail.json` (these must stay readable to log in: private files of this
    computer, never exported or synchronised). The WebDAV password is sent
    only to the server it belongs to: https only, no redirect followed.
+   One exception, by design: the key of the Google script is shown inside the
+   script the coordinator pastes at Google (`Sync.drive_script`). It is worked
+   out from the sync key and gives neither that key nor the pairing code; it
+   never travels afterwards (requests are signed with it), and Google's one
+   redirection to `script.googleusercontent.com` is the only one followed.
 
 ## Run, test, try
 
@@ -108,8 +115,9 @@ rotaplanner/
   availability.py   reading the form's replies (e-mail fingerprint, then name); comments and their deletion
   emails.py         e-mail addresses as one-way fingerprints only
   sync.py           several computers: one sealed file each, version vectors, the courier, the pen
-  places.py         where the computers meet: a shared folder or a WebDAV server (list, read, write, delete)
-  tls.py            encrypted connections with the certificate checked (mail, WebDAV)
+  places.py         where the computers meet: a shared folder, a WebDAV server or Google Drive (list, read, write, delete)
+  appscript.py      the coordinator's own Google script: signed calls; scripts/ holds the script they paste
+  tls.py            encrypted connections with the certificate checked (mail, WebDAV, Google)
   mail.py           optional: e-mailing each person their schedule
   updates.py        is there a newer version (git fetch), and installing it on a yes
   desktop.py        the program on this computer: uninstalling from the window, the old Update icon
@@ -218,7 +226,7 @@ Recipes:
 | highlighted | an open shift marked "to fill when possible"; printed "Sign up" |
 | assigned anyway | a rule knowingly overridden, with an optional reason |
 | other computers | other copies of the data, kept in step through a **meeting place** |
-| meeting place | where each computer puts its sealed file: a WebDAV server or a shared folder |
+| meeting place | where each computer puts its sealed file: a WebDAV server, Google Drive (through the coordinator's own Google script) or a shared folder |
 | pairing code | the code typed on every computer; the sync file's key comes from it |
 | unit | what sync keeps whole: People, Tasks & areas, Settings, Saved task templates, each month |
 | in sync / to get / sent / both changed | the state of a unit among the computers |
@@ -298,6 +306,17 @@ cost a bug report.
   for a server. Lock order: `app.lock`, then `sync.lock`. Any new data file
   must be added to `transfer.TOP_LEVEL` (so it is exported, checked and
   synchronised) or deliberately kept local like `sync.json` and `mail.json`.
+- **A call to the Google script costs a second or more.** `DrivePlace` and
+  `scripts/drive.gs` keep them few (contents come with the listing, the
+  listing comes back with a write, the script keeps its own list of files);
+  `tests/test_sync_many.py` and `tests/test_places.py` count the calls.
+  `tests/appscript_fake.py` stands in for the script in the Python tests,
+  and must be changed with it; the script itself is run by Node, where Node
+  is installed (`tests/drive_script_cases.js`, skipped otherwise: add a case
+  there for whatever the script must get right). A change to `drive.gs` is
+  also tried on a real Google account before it is called done, and needs the coordinator to
+  paste and deploy again: bump `VERSION` there and `DrivePlace.DRIVE_VERSION`
+  when an older script would no longer do.
 - **The 25 % ceiling is the suggestions' own, not a rule.** `solver.prefill`
   takes nobody past `SUGGEST_UP_TO` × their target (`ceiling=`); it is not
   in `eligibility.RULES`, and the picker, the checks, Ideas, Not enough

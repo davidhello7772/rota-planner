@@ -24,6 +24,36 @@ function codeBox(code, lead = 'On each other computer, choose “Join the others
     h('p', { class: 'warn-text' }, 'Keep this code private: it opens the sealed files. Never put it on the server or in an e-mail.'));
 }
 
+/** A box to type or paste the pairing code, grouped by four like the code shown on the first computer. */
+function codeInput(form, onchange) {
+  return textInput(form.code, { placeholder: 'ABCD-EFGH-JKMN-PQRS-TUVW', autocomplete: 'off', spellcheck: false,
+    class: 'input sync-code-input', oninput: (e) => {
+      const raw = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
+      e.target.value = raw.replace(/(.{4})(?=.)/g, '$1-');
+      form.code = e.target.value;
+      onchange?.();
+    } });
+}
+
+/** A line of text to copy (an address), with its Copy button. */
+function copyLine(text, label = 'Copy') {
+  return h('div', { class: 'command' }, h('code', {}, text),
+    h('button', { class: 'btn small ghost icon-only', type: 'button', 'aria-label': label, title: label,
+      onclick: () => copyText(text) }, icon('copy')));
+}
+
+const GOOGLE_SCRIPT = [
+  explain('What is this script?',
+    'A few lines of program that run in your own Google account, and nowhere else. They let Rota Planner keep its sealed files in your Google Drive without installing anything on the computers.',
+    'The script answers only your computers: every request is signed with a key that comes from the pairing code. It can only reach the files it made itself, in its folder “Rota Planner sync”, never the rest of your Drive.'),
+  explain('Why does Google say the app is not verified?',
+    'Google says this of any script someone makes for themselves: only programs published for everyone are checked by Google. This one is yours, and you can read it before pasting.',
+    'What you allow: “See, edit, create and delete only the specific Google Drive files you use with this app” (the files the script makes) and “Connect to an external service” (the script reads those files back from Google Drive; it connects to nothing else).'),
+  explain('Why “Who has access: Anyone”?',
+    'It only means Google does not ask who is calling: Rota Planner cannot sign in to Google. The script itself refuses whatever is not signed with your key.',
+    'If “Anyone” is not offered, the organisation of this Google account does not allow it: use a personal Google account for the script.'),
+];
+
 const PAIRING_CODE = explain('What is the pairing code?',
   'The key that opens the sealed files. It is made on the first computer and typed once on each of the others.',
   'The server or shared folder never has it, so it cannot read your rota. If you lose it, any computer already set up shows it again (Settings › Several computers › Add a computer).');
@@ -53,28 +83,79 @@ export function openSyncWizard({ join = false, placeOnly = false, onDone } = {})
   const form = {
     step: 1,
     kind: known.kind || 'webdav',
-    service: !known.url || known.url.startsWith('https://app.koofr.net/') ? 'koofr' : 'other',
-    url: known.url || KOOFR, user: known.user || '', password: '', folder: known.folder || '',
+    service: known.kind !== 'webdav' || !known.url || known.url.startsWith('https://app.koofr.net/') ? 'koofr' : 'other',
+    url: (known.kind === 'webdav' && known.url) || KOOFR, user: known.user || '', password: '', folder: known.folder || '',
     tested: false, name: '', mode: join ? 'join' : 'start', code: '', made: '',
+    // Google Drive: the address of the script, whether it is still to make ("make") or was
+    // made from another computer ("have"), and its text to paste (asked of the program).
+    script: known.kind === 'gdrive' ? known.url : '', drive: join || known.kind === 'gdrive' ? 'have' : 'make', texts: null,
   };
+  const configured = !!syncStatus()?.configured;
   const body = h('div', { class: 'wizard' });
   const next = h('button', { class: 'btn primary', type: 'button' });
   const back = h('button', { class: 'btn', type: 'button' }, 'Back');
   let finished = false;
   const dialog = openDialog({
     title: placeOnly ? 'Where the computers meet' : 'Set up several computers', wide: true,
-    subtitle: placeOnly ? 'Change the server or its password. The pairing code stays the same.'
+    subtitle: placeOnly ? 'Change where the computers meet. The pairing code stays the same.'
       : 'Each computer keeps its own copy of the rota. They meet in a place you choose, which only ever holds sealed files.',
     body: [body], actions: [back, next],
     onClose: () => {
       if (!finished) return;
       onDone?.();
       // Everything arrived (a join), or the first screen of an empty computer is still up: show the data.
-      if (!placeOnly && (form.mode === 'join' || state.boot?.empty)) window.location.reload();
+      if (!placeOnly && (mode() === 'join' || state.boot?.empty)) window.location.reload();
     },
   });
-  const place = () => (form.kind === 'folder' ? { kind: 'folder', folder: form.folder }
-    : { kind: 'webdav', url: form.url, user: form.user, password: form.password });
+  const place = () => {
+    if (form.kind === 'folder') return { kind: 'folder', folder: form.folder };
+    if (form.kind === 'gdrive') return { kind: 'gdrive', url: form.script };
+    return { kind: 'webdav', url: form.url, user: form.user, password: form.password };
+  };
+  // A computer that joins through Google Drive types the pairing code first: the script's key comes from it.
+  const driveJoins = () => form.kind === 'gdrive' && form.drive === 'have' && !configured;
+  // First computer, or joining. Through Google Drive this is settled with the script (made here, or
+  // made elsewhere); the choice made for another kind of place is kept as it was.
+  const mode = () => (form.kind === 'gdrive' ? (form.drive === 'have' ? 'join' : 'start') : form.mode);
+
+  /** The steps at Google, with the script made for these computers. */
+  function driveSteps(script, untested) {
+    const have = form.drive === 'have';
+    const copies = [];
+    const copy = (label, text) => {
+      const button = h('button', { class: 'btn small', type: 'button', disabled: !form.texts,
+        onclick: () => copyText(text(), 'Copied: paste it at Google') }, icon('copy'), label);
+      copies.push(button);
+      return button;
+    };
+    // The script is asked for once, and only where it is shown. When it arrives the two
+    // Copy buttons wake up: nothing is drawn again, so what is being typed stays.
+    if (!have && !form.texts) {
+      form.asked = form.asked || api.post('/api/sync/drive-script', {});
+      form.asked.then((texts) => { form.texts = texts; copies.forEach((button) => { button.disabled = false; }); })
+        .catch((error) => { form.asked = null; formError(body, errorText(error)); });
+    }
+    return [
+      segmented([{ value: 'make', label: 'Make the script now' },
+        { value: 'have', label: configured ? 'It is already made' : 'It was made on another computer' }], form.drive,
+      { label: 'The Google script', onchange: (value) => { form.drive = value; form.tested = false; render(); } }),
+      have ? h('p', { class: 'muted' }, 'One script serves all the computers. Its address is shown on a computer already set up: Settings › Several computers › Add a computer.')
+        : [h('p', { class: 'muted' }, 'Once, for all the computers, about five minutes. Best with a Google account made for the rota.'),
+          h('ol', { class: 'steps-list setup-steps' },
+            h('li', {}, 'Signed in to that Google account, open this page and choose “New project”:', copyLine('script.google.com', 'Copy the address')),
+            h('li', {}, 'Select all that is in the editor, delete it, and paste the script. ', copy('Copy the script', () => form.texts.script)),
+            h('li', {}, 'Click the cogwheel on the left (Project Settings) and tick “Show "appsscript.json" manifest file in editor”. Back in the Editor, open ',
+              h('span', { class: 'path' }, 'appsscript.json'), ' and replace all of it with the settings. ', copy('Copy the settings', () => form.texts.manifest)),
+            h('li', {}, 'Save (Ctrl S). In the list of functions next to “Run”, choose ', h('span', { class: 'path' }, 'authorise'),
+              ' and click Run. Google asks you to allow the script: choose your account, then “Advanced” › “Go to … (unsafe)”, ',
+              h('strong', {}, 'tick every line'), ', and allow.'),
+            h('li', {}, 'Click Deploy › New deployment, then the cogwheel › Web app. “Execute as”: Me. “Who has access”: Anyone. Click Deploy, and copy the “Web app” address.'),
+            h('li', {}, 'Paste that address below, and test the connection.')),
+          GOOGLE_SCRIPT.map((part) => part.cloneNode(true))],
+      field('Address of your Google script', script, 'It ends in /exec. The same address on every computer.'),
+      driveJoins() ? field('Pairing code', codeInput(form, untested), 'Shown on a computer already set up, with the address') : null,
+    ];
+  }
 
   function stepPlace() {
     const result = h('div', { class: 'test-result', role: 'status' });
@@ -88,14 +169,19 @@ export function openSyncWizard({ join = false, placeOnly = false, onDone } = {})
       oninput: (e) => { form.password = e.target.value; untested(); } });
     const folder = textInput(form.folder, { spellcheck: false, autocomplete: 'off', placeholder: '/home/you/Google Drive/Rota',
       oninput: (e) => { form.folder = e.target.value; untested(); } });
+    const script = textInput(form.script, { spellcheck: false, autocomplete: 'off', placeholder: 'https://script.google.com/macros/s/…/exec',
+      oninput: (e) => { form.script = e.target.value; untested(); } });
     const koofr = form.service === 'koofr';
+    const drive = form.kind === 'gdrive';
     const test = h('button', { class: 'btn', type: 'button', onclick: async () => {
       test.disabled = true;
-      fill(result, h('span', { class: 'muted' }, form.kind === 'folder' ? 'Trying the folder…' : 'Asking the server…'));
+      fill(result, h('span', { class: 'muted' }, form.kind === 'folder' ? 'Trying the folder…'
+        : drive ? 'Asking your Google script… (up to half a minute the first time)' : 'Asking the server…'));
       try {
-        const answer = await api.post('/api/sync/test', { place: place() });
+        const answer = await api.post('/api/sync/test', { place: place(), code: driveJoins() ? form.code : '', joining: driveJoins() });
         form.tested = true;
-        if (answer.place.url) { form.url = answer.place.url; address.value = form.url; }
+        if (answer.place.url && drive) { form.script = answer.place.url; script.value = form.script; }
+        else if (answer.place.url) { form.url = answer.place.url; address.value = form.url; }
         fill(result, h('span', { class: 'ok-text' }, icon('check'), ' Connected: Rota Planner can read and write there.'));
         next.disabled = false;
       } catch (error) {
@@ -107,14 +193,16 @@ export function openSyncWizard({ join = false, placeOnly = false, onDone } = {})
     fill(body, steps(1),
       explain('What is the meeting place?',
         'Think of a letterbox the computers share: each one drops its copy there in a sealed envelope, and picks up the others’.',
-        'It can be a free online storage account (Koofr: nothing to install, works from anywhere), or a folder every computer already sees (Google Drive, Synology Drive, a network folder).',
+        'It can be a free online storage account (Koofr: nothing to install, works from anywhere), your Google Drive (through a small script in your Google account), or a folder every computer already sees (Synology Drive, a network folder).',
         'Only your computers can open the envelopes: whoever runs the storage cannot read your rota.'),
       h('div', { class: 'choice-tiles' },
         tile('cloud', 'A server on the internet', 'Nothing to install. Works from anywhere, and without connection in between.',
           form.kind === 'webdav', () => { form.kind = 'webdav'; form.tested = false; render(); }),
-        tile('folder', 'A shared folder', 'Google Drive, Synology Drive or a network folder already on every computer.',
+        tile('cloudUp', 'Google Drive', 'Through a small script in your own Google account. Nothing to install on the computers.',
+          drive, () => { form.kind = 'gdrive'; form.tested = false; render(); }),
+        tile('folder', 'A shared folder', 'Synology Drive, a network folder, or Google Drive’s own program, already on every computer.',
           form.kind === 'folder', () => { form.kind = 'folder'; form.tested = false; render(); })),
-      form.kind === 'webdav' ? [
+      drive ? driveSteps(script, untested) : form.kind === 'webdav' ? [
         segmented([{ value: 'koofr', label: 'Koofr (free, in Europe)' }, { value: 'other', label: 'Another WebDAV server' }], form.service,
           { label: 'Service', onchange: (value) => { form.service = value; if (value === 'koofr') form.url = KOOFR; form.tested = false; render(); } }),
         koofr ? h('p', { class: 'muted' }, 'Koofr gives 10 GB for free, far more than needed. Make an account at koofr.eu, then an ',
@@ -150,18 +238,13 @@ export function openSyncWizard({ join = false, placeOnly = false, onDone } = {})
   function stepComputer() {
     const name = textInput(form.name, { placeholder: 'e.g. Office, Front desk, Laptop', autocomplete: 'off',
       oninput: (e) => { form.name = e.target.value; } });
-    const code = textInput(form.code, { placeholder: 'ABCD-EFGH-JKMN-PQRS-TUVW', autocomplete: 'off', spellcheck: false,
-      class: 'input sync-code-input', oninput: (e) => {
-        // Grouped by four as it is typed or pasted, like the code shown on the first computer.
-        const raw = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
-        e.target.value = raw.replace(/(.{4})(?=.)/g, '$1-');
-        form.code = e.target.value;
-      } });
+    const code = codeInput(form);
+    const drive = form.kind === 'gdrive';
     const confirm = h('div', { class: 'form-part' });
     const send = async (confirmed) => {
       next.disabled = true;
       try {
-        const answer = await api.post('/api/sync/setup', { action: form.mode, name: form.name, place: place(), code: form.code, confirmed });
+        const answer = await api.post('/api/sync/setup', { action: mode(), name: form.name, place: place(), code: form.code, confirmed });
         form.made = answer.code || '';
         form.result = answer;
         finished = true;
@@ -180,16 +263,19 @@ export function openSyncWizard({ join = false, placeOnly = false, onDone } = {})
     };
     fill(body, steps(2),
       h('div', { class: 'form-grid' }, field('Name of this computer', name, 'Shown on the other computers')),
-      h('div', { class: 'choice-tiles' },
-        tile('plus', 'The first computer', 'Nobody uses that place yet: a pairing code is made here, to type on the others.',
-          form.mode === 'start', () => { form.mode = 'start'; render(); }),
-        tile('users', 'Join the others', 'Another computer is already there: type its pairing code, and everything arrives.',
-          form.mode === 'join', () => { form.mode = 'join'; render(); })),
-      form.mode === 'join' ? field('Pairing code', code, 'Shown on a computer already set up: Settings › Several computers › Add a computer') : null,
+      drive ? h('p', { class: 'muted' }, mode() === 'start'
+        ? 'This is the first computer: its pairing code is shown next, to type on the others with the address of the script.'
+        : 'This computer joins the others, with the pairing code you typed: everything arrives.')
+        : h('div', { class: 'choice-tiles' },
+          tile('plus', 'The first computer', 'Nobody uses that place yet: a pairing code is made here, to type on the others.',
+            form.mode === 'start', () => { form.mode = 'start'; render(); }),
+          tile('users', 'Join the others', 'Another computer is already there: type its pairing code, and everything arrives.',
+            form.mode === 'join', () => { form.mode = 'join'; render(); })),
+      !drive && form.mode === 'join' ? field('Pairing code', code, 'Shown on a computer already set up: Settings › Several computers › Add a computer') : null,
       confirm, PAIRING_CODE.cloneNode(true));
     back.hidden = false;
     back.onclick = () => { form.step = 1; render(); };
-    next.textContent = form.mode === 'start' ? 'Start' : 'Join';
+    next.textContent = mode() === 'start' ? 'Start' : 'Join';
     next.disabled = false;
     next.onclick = () => send(false);
   }
@@ -197,9 +283,13 @@ export function openSyncWizard({ join = false, placeOnly = false, onDone } = {})
   function stepDone() {
     const months = form.result?.bootstrap?.months?.length || 0;
     fill(body, steps(3),
-      h('p', { class: 'ok-text done-line' }, icon('check'), form.mode === 'start' ? ' This computer is ready.'
+      h('p', { class: 'ok-text done-line' }, icon('check'), mode() === 'start' ? ' This computer is ready.'
         : ` This computer has joined${months ? `: ${months} month${months === 1 ? '' : 's'} and all the lists have arrived` : ''}.`),
-      form.made ? codeBox(form.made) : null,
+      form.made && form.kind === 'gdrive' ? [
+        h('p', {}, 'On each other computer, choose “Google Drive”, then “It was made on another computer”, and give the address of the script:'),
+        copyLine(form.script, 'Copy the address of the script'),
+        codeBox(form.made, 'and this pairing code:'),
+      ] : form.made ? codeBox(form.made) : null,
       h('ul', { class: 'summary-list' },
         h('li', {}, 'Changes travel by themselves. Without connection you keep working; they are sent when it is back.'),
         h('li', {}, 'Only one computer changes the rota at a time: the first change takes the pen, “I have finished” gives it back. The others can look, or “Ask to edit”.'),
@@ -267,13 +357,16 @@ function stopSync() {
 /** "Add a computer": the three things to do on the other one, with the pairing code. */
 async function openAddComputer(status) {
   const slot = h('div', { class: 'form-part' }, h('p', { class: 'muted' }, 'Looking for the code…'));
+  const drive = status.place.kind === 'gdrive';
   const place = status.place.kind === 'folder' ? 'the same shared folder' : 'the same server address, user name and app password';
   const dialog = openDialog({
     title: 'Add a computer', subtitle: 'It gets its own copy of everything, and then stays in step by itself.',
     body: [h('ol', { class: 'steps-list' },
       h('li', {}, 'Install Rota Planner on the other computer and open it.'),
       h('li', {}, 'On its first screen, choose “Connect to existing data”.'),
-      h('li', {}, `Give ${place} as here (`, h('span', { class: 'path' }, status.place.label), '), then this pairing code.')),
+      drive ? h('li', {}, 'Choose “Google Drive”, then “It was made on another computer”, and give the address of the script:',
+        copyLine(status.place.url, 'Copy the address of the script'), 'then this pairing code.')
+        : h('li', {}, `Give ${place} as here (`, h('span', { class: 'path' }, status.place.label), '), then this pairing code.')),
     slot, PAIRING_CODE.cloneNode(true)],
     actions: [h('button', { class: 'btn primary', type: 'button', onclick: () => dialog.close() }, 'Done')],
   });
@@ -286,7 +379,7 @@ async function openAddComputer(status) {
 }
 
 const HOW_IT_WORKS = () => explain('How does it work?',
-  'The computers meet in a place you choose: a free online storage account such as Koofr, or a folder they already share.',
+  'The computers meet in a place you choose: a free online storage account such as Koofr, your Google Drive, or a folder they already share.',
   'Each computer leaves its copy there in a sealed file and picks up the others’. The file is locked with a pairing code only your computers know: the storage cannot read it.',
   'Only one computer changes the rota at a time; the others can look, or ask to edit. Without connection you keep working: changes are sent when it is back.');
 
@@ -310,7 +403,7 @@ function onLine(status, keepOpen) {
     h('ul', { class: 'computers' }, computerCard(status.me, { self: true })),
     h('div', { class: 'sync-link' },
       h('span', { class: 'sync-line', 'aria-hidden': 'true' }),
-      h('span', { class: 'sync-place' }, icon(status.place.kind === 'folder' ? 'folder' : 'cloud'),
+      h('span', { class: 'sync-place' }, icon(status.place.kind === 'folder' ? 'folder' : status.place.kind === 'gdrive' ? 'cloudUp' : 'cloud'),
         h('span', { class: 'path' }, status.place.label)),
       h('span', { class: 'sync-connection' }, status.connection.text),
       h('span', { class: 'sync-line', 'aria-hidden': 'true' })),
@@ -324,7 +417,7 @@ function onLine(status, keepOpen) {
   auto,
   h('div', { class: 'card-actions' },
     h('button', { class: 'btn', type: 'button', dataset: { focusId: 'sync-place' }, onclick: () => openSyncWizard({ placeOnly: true }) },
-      status.place.kind === 'folder' ? 'Change the meeting place…' : 'Change the server or password…'),
+      status.place.kind === 'webdav' ? 'Change the server or password…' : 'Change the meeting place…'),
     h('button', { class: 'btn ghost danger', type: 'button', dataset: { focusId: 'sync-stop' }, onclick: stopSync }, 'Stop synchronising…')),
   h('p', { class: 'faint' }, 'Everything at the meeting place is sealed with the pairing code: the server cannot read it. Comments of a month that is over are never sent.'));
   return statusLine({

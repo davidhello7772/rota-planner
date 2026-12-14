@@ -678,3 +678,8 @@ a.tile:hover { border-color: var(--line-strong); }
 .settings-feature:last-child .status-main { padding-bottom: 0; }
 @media (max-width: 760px) { .message-layout { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .settings-card .form-grid { grid-template-columns: 1fr; } }
+
+/* ---- Several computers through Google Drive: the steps at Google ------------- */
+.setup-steps { gap: var(--space-2); }
+.setup-steps .command { margin-top: var(--space-1); max-width: 24rem; }
+.setup-steps li > .btn { display: flex; width: fit-content; margin-top: var(--space-1); }

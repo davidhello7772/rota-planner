@@ -15,8 +15,9 @@ month_setup.py    new month from the previous one; events, closures, notes; hour
 availability.py   reading the availability form's replies, matching by e-mail fingerprint then name
 emails.py         e-mail addresses kept only as one-way fingerprints
 sync.py           several computers kept in step through a meeting place (one sealed file each), the pen
-places.py         the meeting place: a shared folder or a WebDAV server
-tls.py            encrypted connections with the certificate checked (mail, WebDAV)
+places.py         the meeting place: a shared folder, a WebDAV server or Google Drive (through a script)
+appscript.py      the coordinator's own Google script: signed calls, the one redirection followed; scripts/ holds what they paste
+tls.py            encrypted connections with the certificate checked (mail, WebDAV, Google), one request with a time limit
 updates.py        is there a newer version, and installing it when asked
 instance.py       one Rota Planner per data folder: the lock, the wake-up door
 service.py        the web server, started and stopped on demand
@@ -235,6 +236,31 @@ each other.
   authentication with an app password, no redirect followed, answers capped,
   only a 207 counts as a listing so a Wi-Fi sign-in page is "offline" and
   never "the files are gone"). Another kind (S3…) would be one more class.
+- **Google Drive** (`DrivePlace`, `appscript.py`, `scripts/drive.gs`): no
+  Google Cloud project and no sign-in from here. The coordinator pastes a
+  script made for them into script.google.com and deploys it as a web app
+  ("Execute as: Me", "Who has access: Anyone"); the program talks to its
+  `/exec` address. "Anyone" only means Google does not ask who calls, so the
+  script decides: every request is signed (HMAC-SHA256 over the gesture, the
+  time, a nonce and the body) with a key worked out from the sync key
+  (`Sync._drive_link`: every computer with the pairing code has it, and the
+  sync key cannot be found from it), and is good once, for five minutes.
+  Google answers with a redirection to `script.googleusercontent.com`: that
+  one is followed, no other. The script asks for the narrowest access
+  (`drive.file`: the files it created; `DriveApp` refuses that scope, the
+  Drive service `Drive.Files` accepts it) and `script.external_request`, as
+  the Drive service does not hand a file's content back: it is fetched from
+  the Drive API. **Each call costs a second or more**, so they are kept few:
+  a listing carries the content of what the asking computer does not have,
+  writing answers with the listing, the script keeps its own list of the
+  files (Script Properties: no question to Drive to list, and a file just
+  written is always on it, which the pen needs), and the pen's tiny notes
+  live in those properties too. A quiet round is one call, a round that
+  sends is two (`tests/test_sync_many.py` counts them). In the Python tests
+  `tests/appscript_fake.py` stands in for the script and must follow it; the
+  script itself is run by Node against stand-ins for Google's services where
+  Node is installed (`tests/drive_script_cases.js`), and a change to
+  `drive.gs` is also tried on a real Google account.
 - **Sealing**: the key comes from a pairing code (about 99 bits, PBKDF2),
   typed once on each computer and kept only in `sync.json`. The standard
   library has no cipher, so the file is built from its primitives: a
