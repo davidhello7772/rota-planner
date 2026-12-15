@@ -59,6 +59,15 @@ class ServerTest(unittest.TestCase):
         self.assertIn("default-src 'self'", response.getheader("Content-Security-Policy"))
         self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
 
+    def test_the_tab_shows_the_program_icon(self):
+        _, page = self.request("GET", "/", token=None)
+        self.assertIn(b'rel="icon" href="favicon.ico"', page)
+        response, data = self.request("GET", "/favicon.ico", token=None)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader("Content-Type"), "image/x-icon")
+        self.assertEqual(data[:6], b"\x00\x00\x01\x00\x03\x00")  # an .ico with three sizes
+        self.assertIn(b"\x89PNG\r\n\x1a\n", data)
+
     def test_print_pages_need_the_token_in_their_address(self):
         response, _ = self.request("GET", "/print/2026-12/month", token=None)
         self.assertEqual(response.status, 403)

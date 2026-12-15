@@ -165,6 +165,19 @@ def icon_png(size: int) -> bytes:
     return png(icon_pixels(size))
 
 
+def icon_ico(sizes: Sequence[int] = (16, 32, 48)) -> bytes:
+    """The icon as a .ico file (the browser tab's icon): one PNG per size,
+    which every current browser reads inside an .ico."""
+    images = [icon_png(size) for size in sizes]
+    head = struct.pack("<HHH", 0, 1, len(images))
+    offset = len(head) + 16 * len(images)
+    entries = b""
+    for size, image in zip(sizes, images):
+        entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(image), offset)
+        offset += len(image)
+    return head + entries + b"".join(images)
+
+
 def main(argv=None) -> int:
     """For the installer:
     ``python3 -m rotaplanner.paint icon FILE [SIZE]``: save the icon;

@@ -22,6 +22,7 @@ import json
 import os
 import re
 import traceback
+from functools import lru_cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,6 +30,7 @@ from typing import Any, Callable, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 from .app import ApiError, App, Json
+from .paint import icon_ico
 from .sync import PenError, SyncError
 from .store import StoreError
 
@@ -135,6 +137,12 @@ SETUP_ACTIONS = {
 PEN_FREE = re.compile(r"/api/(sync/[a-z-]+|mail/[a-z]+|update/[a-z]+|data/export|data/import/preview|people/import/preview"
                       r"|people/emails/(check|preview)|settings/message/preview|tasks/times"
                       r"|months/\d{4}-\d{2}/(availability/preview|mail/plan|export|exports/open))")
+
+
+@lru_cache(maxsize=1)
+def favicon() -> bytes:
+    """The browser tab's icon, painted once."""
+    return icon_ico()
 
 
 def is_loopback(address: str) -> bool:
@@ -365,6 +373,11 @@ def make_handler(app: App, token: str, port: int) -> type:
             return body
 
         def _static(self, path: str) -> None:
+            if path == "/favicon.ico":
+                # The program's own icon, painted like the window's (also asked
+                # for by the print tabs, which name no icon of their own).
+                self._send(HTTPStatus.OK, favicon(), CONTENT_TYPES[".ico"])
+                return
             relative = "index.html" if path in ("", "/") else path.lstrip("/")
             try:
                 target = (WEB_ROOT / relative).resolve()
