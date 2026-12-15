@@ -105,6 +105,50 @@ class AvailabilityTest(unittest.TestCase):
         row = availability.preview(self.month, self.people, text, salt=SALT)["rows"][0]
         self.assertEqual((row["person_id"], row["match"]), ("ana", "exact"))
 
+    def test_only_the_last_reply_from_an_address_is_ticked(self):
+        result = availability.preview(self.month, self.people, replies(
+            ("25/11/2026 08:00:03", "cleo@example.org", "Cleo Dane", "Fri 4", "", "", "later"),
+            ("20/11/2026 18:02:11", "cleo@example.org", "C. Dane", "Tue 1", "", "", "first"),  # sheet sorted: not by time
+            ("21/11/2026 09:15:40", BEN, "Ben Cole", "", "Wed 2", "", "")), salt=SALT)
+        rows = result["rows"]
+        self.assertEqual([r["replaced"] for r in rows], [False, True, False])
+        self.assertEqual([r["repeated"] for r in rows], [True, True, False])
+        self.assertEqual(result["repeated"], ["Cleo Dane replied twice: only the one sent 25/11/2026 08:00:03 is ticked."])
+        self.assertEqual((result["counts"]["replaced"], result["counts"]["exact"]), (1, 2))
+
+    def test_the_same_person_by_address_or_name(self):
+        result = availability.preview(self.month, self.people, replies(
+            ("1/11/2026 10:00", ANA, "Ana Berg", "Tue 1", "", "", ""),
+            ("2/11/2026 10:00", "other@example.org", "Ana Berg", "Wed 2", "", "", ""),
+            ("3/11/2026 10:00", "other@example.org", "Someone", "", "", "", "")), salt=SALT)
+        self.assertEqual([r["replaced"] for r in result["rows"]], [True, True, False])
+        self.assertEqual(len(result["repeated"]), 1)
+        self.assertIn("3 times", result["repeated"][0])
+
+    def test_a_shared_address_keeps_each_persons_reply(self):
+        result = availability.preview(self.month, self.people, replies(
+            ("1/11/2026 10:00", "home@example.org", "Ben Cole", "Tue 1", "", "", ""),
+            ("2/11/2026 10:00", "home@example.org", "Cleo Dane", "Wed 2", "", "", ""),
+            ("3/11/2026 10:00", "home@example.org", "Ben Cole", "Thu 3", "", "", "")), salt=SALT)
+        self.assertEqual([r["replaced"] for r in result["rows"]], [True, False, False])
+        self.assertEqual(result["repeated"], ["Ben Cole and Cleo Dane replied from the same address:"
+                                              " each one's last reply is ticked, check them."])
+
+    def test_when_sent(self):
+        read = availability.read_sent
+        self.assertEqual(read("2026-11-25 08:00:03"), ("exact", (2026, 11, 25, 8, 0, 3)))
+        self.assertEqual(read("11/25/2026 8:00:03 PM"), ("a/b", (11, 25, 2026, 20, 0, 3)))
+        self.assertEqual(read("46351.5")[1][:4], (2026, 11, 25, 12))  # an Excel number
+        self.assertEqual(availability.shown_sent("46351.5"), "2026-11-25 12:00")
+        self.assertIsNone(read("yesterday"))
+        stamps = [read("3/11/2026 10:00"), read("11/3/2026 10:00")]
+        self.assertIsNone(availability._day_first(stamps))  # either way round: the table's order decides
+        self.assertEqual(availability.latest([0, 1], stamps, None), 1)
+        self.assertEqual(availability.latest([0, 1], [read("5/11/2026 10:00"), read("5/11/2026 09:00")], None), 0)
+        self.assertTrue(availability._day_first([read("25/11/2026"), read("3/11/2026")]))
+        self.assertFalse(availability._day_first([read("11/25/2026"), read("11/3/2026")]))
+        self.assertEqual(availability.latest([0, 1], [None, read("1/1/2020")], True), 1)
+
     def test_without_an_address_column_as_before(self):
         text = "Name\tMorning\tAfternoon\tEvening\nAna Berg\tTue 1\t\t"
         row = availability.preview(self.month, self.people, text, salt=SALT)["rows"][0]

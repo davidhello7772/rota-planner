@@ -88,6 +88,11 @@ function importReplies() {
     fill(result, 
       h('p', { class: 'muted' }, `${c.replies} replies: ${c.exact} found, ${c.check} to check, ${c.unknown} not found`
         + (c.replaced ? `, ${c.replaced} replaced by a later reply` : '')),
+      preview.repeated.length ? h('div', { class: 'notice warn', role: 'status' }, icon('alert'),
+        h('div', {},
+          h('span', {}, preview.repeated.length === 1 ? 'Someone sent the form more than once.' : `${preview.repeated.length} people sent the form more than once.`,
+            ' Only the last reply of each is ticked; tick an earlier one instead if it is the right one.'),
+          h('ul', { class: 'notice-list' }, preview.repeated.map((line) => h('li', {}, line))))) : null,
       c.mismatches ? h('p', { class: 'warn-text' }, `${c.mismatches} day(s) had a weekday that does not match ${state.month.title}: are these replies for this month?`) : null,
       h('div', { class: 'table-scroll' }, h('table', { class: 'table compact' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Use'), h('th', {}, 'Name typed'), h('th', {}, 'Person'),
@@ -96,8 +101,20 @@ function importReplies() {
           const cell = withEmail ? h('td', {}, emailCell(row)) : null;
           return h('tr', { class: row.replaced && 'inactive' },
             h('td', {}, h('input', { type: 'checkbox', checked: row.keep, 'aria-label': `Use the reply of ${row.name}`,
-              onchange: (e) => { row.keep = e.target.checked; } })),
-            h('td', {}, row.name, ' ', badge(...(row.replaced ? ['Replaced', ''] : MATCH_WORDS[row.match]))),
+              onchange: (e) => {
+                row.keep = e.target.checked;
+                // One reply per person: ticking one unticks their others (which one is saved never depends on the order).
+                if (row.keep && row.person_id) {
+                  rows.forEach((other, i) => {
+                    if (other !== row && other.person_id === row.person_id && other.keep) {
+                      other.keep = false;
+                      result.querySelectorAll('tbody input[type=checkbox]')[i].checked = false;
+                    }
+                  });
+                }
+              } })),
+            h('td', {}, row.name, ' ', badge(...(row.replaced ? ['Earlier reply', ''] : MATCH_WORDS[row.match])),
+              row.repeated && row.sent ? h('div', { class: 'muted' }, `Sent ${row.sent}`) : null),
             h('td', {}, personSelect(row, cell)),
             cell,
             h('td', { class: 'muted' }, PERIODS.map(([key, letter]) => `${letter} ${row.unavailable.filter((k) => k.endsWith(key)).length}`).join(' · ')),

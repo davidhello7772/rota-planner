@@ -23,6 +23,7 @@ export const SCREENS = {
     points: [
       'Import replies: paste the whole sheet of the form, or choose its file. Nothing changes before you save.',
       'With an e-mail column, replies are recognised by address even when the name is typed differently. A new address can be kept with the person (ticked “Keep it”), to send them their schedule.',
+      'Someone who sent the form more than once (the same address, or the same person): only their last reply, by the form’s Timestamp, is ticked, and the window says so. Tick an earlier one instead if it is the right one.',
       'Click a person in the table to change their days by hand (M, A, E = morning, afternoon, evening).',
       'Tick a comment once you have dealt with it. Comments are deleted when the month is over.',
       'Use “No reply” to see who to remind, and Copy names for the reminder.',
@@ -195,6 +196,8 @@ export const QUESTIONS = [
     a: 'Just change it. The month then shows “Published · 2 changes”, and Publish lists them. Print again and the changed shifts are marked ●, so people only look at those. “Publish an updated version” starts a clean copy without marks.' },
   { q: 'Someone changes their availability later', go: 'availability', find: 'update reply away after import edit days',
     a: 'In Availability, click the person and click M, A or E on the days. If they are already on a shift those days, the shift turns red on the rota and appears in Check.' },
+  { q: 'Someone sent the form twice', go: 'availability', find: 'duplicate twice again repeated reply same email last latest timestamp',
+    a: 'When you import the replies, replies from the same e-mail address, or found for the same person, count as one: only the last one sent (by the Timestamp column, else the last row) is ticked, the others are marked “Earlier reply”, and a note at the top names each person who replied more than once. Tick an earlier reply and untick the last one if the earlier one is right.' },
   { q: 'Are the comments kept?', go: 'availability', find: 'privacy health delete notes personal data',
     a: 'Comments can be private. They are deleted when the month is over, or at once with “Delete all” in Availability, or when you publish the rota for the residents (you can untick it). Days away are kept. With other computers, they travel sealed to the meeting place only while the month runs.' },
   { q: 'Tasks & Areas shows another month', go: 'tasks', find: 'wrong month other month configuration of choose month typical tasks areas board',

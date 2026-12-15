@@ -222,6 +222,8 @@ a.tile:hover { border-color: var(--line-strong); }
 
 .notice { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4); border-radius: var(--radius-lg); font-size: var(--fs-sm); }
 .notice.warn { background: var(--warn-weak); color: var(--text); border: 1px solid var(--warn-line); }
+.notice.warn > .icon { flex: none; color: var(--warn); }
+.notice-list { margin: var(--space-1) 0 0; padding-left: 1.2em; }
 .name-cloud { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; font-size: var(--fs-sm); }
 .name-cloud .link { font-weight: 500; }
 

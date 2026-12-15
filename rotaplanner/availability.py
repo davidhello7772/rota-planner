@@ -10,6 +10,11 @@ A reply is matched first by its e-mail address, compared through its
 fingerprint (``emails.py``), then by the name typed. The address is kept for
 the person only when the coordinator chooses to (``remember_email``, decided
 here by default), in the people's list: never in the month.
+
+Someone may send the form more than once. Replies from the same address, or
+found for the same person, are one person's: only the last one sent (by the
+form's Timestamp, else the last in the table) is ticked, and the preview says
+so (``repeated``).
 """
 
 from __future__ import annotations
@@ -19,19 +24,20 @@ import csv
 import difflib
 import io
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import eligibility as rules
 from . import emails
 from .model import PERIODS, Assignment, Month, Person, PersonAvailability, availability_key
 from .schedule import Schedule
-from .xlsx_read import Workbook, XlsxError
+from .xlsx_read import EXCEL_EPOCH, Workbook, XlsxError
 
 Json = Dict[str, Any]
 DAY = re.compile(r"\b(?:(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?\s*)?(\d{1,2})(?:st|nd|rd|th)?\b", re.IGNORECASE)
 CLOSE_MATCH = 0.75
 MAX_ROWS = 2000
+NO_NAME = "(no name)"
 
 
 def norm(text: str) -> str:
@@ -105,6 +111,75 @@ def _columns(header: List[str]) -> Dict[str, int]:
 
 
 # --------------------------------------------------------------------------
+# When a reply was sent
+# --------------------------------------------------------------------------
+
+# "15/12/2026 10:23:45", "12/15/2026 10:23:45 PM", "2026-12-15 10:23", "15.12.2026"…
+STAMP = re.compile(r"^(\d{1,4})[/.-](\d{1,2})[/.-](\d{2,4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]\.?m\.?)?)?",
+                   re.IGNORECASE)
+SERIAL = re.compile(r"^\d{5}(?:\.\d+)?$")  # an Excel date and time, as a number of days
+
+
+def _serial(text: str) -> Optional[datetime]:
+    if not SERIAL.match(text):
+        return None
+    try:
+        return datetime.combine(EXCEL_EPOCH, datetime.min.time()) + timedelta(days=float(text))
+    except OverflowError:
+        return None
+
+
+def read_sent(text: str) -> Optional[Tuple[str, Tuple[int, ...]]]:
+    """A Timestamp cell as ("exact", (y, m, d, H, M, S)), or ("a/b", (a, b, y, H, M, S))
+    when the day and the month may be either way round; None when it cannot be read."""
+    text = (text or "").strip()
+    when = _serial(text)
+    if when:
+        return "exact", (when.year, when.month, when.day, when.hour, when.minute, when.second)
+    found = STAMP.match(text)
+    if not found:
+        return None
+    first, second, third, hour, minute, second_s, half = found.groups()
+    clock = [int(hour or 0), int(minute or 0), int(second_s or 0)]
+    if half and clock[0] <= 12:
+        clock[0] = clock[0] % 12 + (12 if half.lower().startswith("p") else 0)
+    if len(first) == 4:
+        return "exact", (int(first), int(second), int(third), *clock)
+    year = int(third) + (2000 if len(third) == 2 else 0)
+    return "a/b", (int(first), int(second), year, *clock)
+
+
+def shown_sent(text: str) -> str:
+    """The Timestamp as the coordinator reads it (an Excel number becomes a date)."""
+    when = _serial((text or "").strip())
+    return when.strftime("%Y-%m-%d %H:%M") if when else text
+
+
+def _day_first(stamps: List[Optional[Tuple[str, Tuple[int, ...]]]]) -> Optional[bool]:
+    """Whether "a/b" dates are day/month (True) or month/day (False); None if the file does not say."""
+    day_first = any(s and s[0] == "a/b" and s[1][0] > 12 for s in stamps)
+    month_first = any(s and s[0] == "a/b" and s[1][1] > 12 for s in stamps)
+    return None if day_first == month_first else day_first
+
+
+def _when(stamp: Tuple[str, Tuple[int, ...]], day_first: bool) -> Tuple[int, ...]:
+    kind, (a, b, c, *clock) = stamp
+    if kind == "exact":
+        return (a, b, c, *clock)
+    return (c, b, a, *clock) if day_first else (c, a, b, *clock)
+
+
+def latest(group: List[int], stamps: List[Optional[Tuple[str, Tuple[int, ...]]]], day_first: Optional[bool]) -> int:
+    """The row of ``group`` sent last: by its Timestamp when every one can be read
+    (both ways round must agree when the file does not say which), else the last row."""
+    if any(stamps[i] is None for i in group):
+        return group[-1]
+    orders = [day_first] if day_first is not None else [True, False]
+    picks = {max(reversed(group), key=lambda i, o=o: _when(stamps[i], o)) for o in orders}
+    return picks.pop() if len(picks) == 1 else group[-1]
+
+
+# --------------------------------------------------------------------------
 # Matching names
 # --------------------------------------------------------------------------
 
@@ -149,8 +224,9 @@ def preview(month: Month, people: List[Person], text: str = "", file_bytes: byte
     cols = _columns(table[0])
     candidates = [p for p in people if not p.archived]
     by_email = {fp: pid for fp, pid in emails.owners(people).items() if pid in {p.id for p in candidates}}
-    by_person: Dict[str, int] = {}
     rows: List[Json] = []
+    sent: List[Optional[Tuple[str, Tuple[int, ...]]]] = []
+    keys: List[List[Tuple[str, str]]] = []
     for raw in table[1:MAX_ROWS]:
         def cell(column: str) -> str:
             index = cols.get(column)
@@ -171,30 +247,79 @@ def preview(month: Month, people: List[Person], text: str = "", file_bytes: byte
         person = next((p for p in candidates if p.id == person_id), None)
         email_state = emails.status(person, email_fp, owner)
         row = {
-            "name": name or "(no name)", "person_id": person_id, "match": match, "suggestions": suggestions,
+            "name": name or NO_NAME, "person_id": person_id, "match": match, "suggestions": suggestions,
             # The address (kept only if the coordinator says so, when saving), and who it already belongs to.
             "email": address if email_fp else "", "email_owner": owner,
             "email_status": email_state, "remember_email": emails.remember_by_default(email_state, person),
-            "unavailable": sorted(unavailable), "comment": cell("comment"), "sent": cell("timestamp"),
-            "weekday_mismatches": mismatches, "replaced": False,
+            "unavailable": sorted(unavailable), "comment": cell("comment"), "sent": shown_sent(cell("timestamp")),
+            "weekday_mismatches": mismatches, "replaced": False, "repeated": False,
         }
-        # A second reply from the same person replaces the first (the form was sent again).
-        if person_id in by_person:
-            rows[by_person[person_id]]["replaced"] = True
-        if person_id:
-            by_person[person_id] = len(rows)
         rows.append(row)
+        sent.append(read_sent(cell("timestamp")))
+        keys.append([k for k in (("email", address), ("person", person_id or "")) if k[1]])
+    repeated = _keep_the_last(rows, sent, keys)
     return {
         "rows": rows,
+        "repeated": repeated,
         "counts": {
             "replies": len(rows),
             "exact": sum(1 for r in rows if r["match"] == "exact" and not r["replaced"]),
             "check": sum(1 for r in rows if r["match"] == "close" and not r["replaced"]),
-            "unknown": sum(1 for r in rows if r["match"] == "none"),
+            "unknown": sum(1 for r in rows if r["match"] == "none" and not r["replaced"]),
             "replaced": sum(1 for r in rows if r["replaced"]),
             "mismatches": sum(r["weekday_mismatches"] for r in rows),
         },
     }
+
+
+def _keep_the_last(rows: List[Json], sent: List[Optional[Tuple[str, Tuple[int, ...]]]],
+                   keys: List[List[Tuple[str, str]]]) -> List[str]:
+    """Replies with the same address, or found for the same person, are one person's:
+    all but the last one sent are marked ``replaced``. Returns a sentence for each such person."""
+    group_of: Dict[Tuple[str, str], int] = {}
+    groups: List[List[int]] = []
+    for index, row_keys in enumerate(keys):
+        joined = sorted({group_of[k] for k in row_keys if k in group_of})
+        if not joined:
+            groups.append([index])
+            target = len(groups) - 1
+        else:
+            target = joined[0]
+            for other in joined[1:]:  # this reply links two groups (one address, one person): one group
+                groups[target] += groups[other]
+                groups[other] = []
+                group_of.update({k: target for k, g in group_of.items() if g == other})
+            groups[target].append(index)
+        group_of.update({k: target for k in row_keys})
+    day_first = _day_first(sent)
+    sentences = []
+    for group in groups:
+        group.sort()
+        # One address, but names found exactly for two people (a shared address): each keeps their own.
+        people = sorted({rows[i]["person_id"] for i in group if rows[i]["match"] == "exact"})
+        if len(people) > 1:
+            names = [next(rows[i]["name"] for i in group if rows[i]["person_id"] == pid) for pid in people]
+            sentences.append(f"{' and '.join([', '.join(names[:-1]), names[-1]])} replied from the same address:"
+                             " each one's last reply is ticked, check them.")
+            parts = [[i for i in group if rows[i]["person_id"] == pid] for pid in people]
+            parts += [[i] for i in group if rows[i]["person_id"] not in people]
+        else:
+            parts = [group]
+        for part in parts:
+            if len(part) < 2:
+                continue
+            kept = latest(part, sent, day_first)
+            for index in part:
+                rows[index]["repeated"] = True
+                rows[index]["replaced"] = index != kept
+            if len(people) > 1:
+                continue
+            row = rows[kept]
+            who = row["name"] if row["name"] != NO_NAME else row["email"]
+            which = f"the one sent {row['sent']}" if row["sent"] else "the last one in the table"
+            times = "twice" if len(part) == 2 else f"{len(part)} times"
+            sentences.append(f"{who} replied {times}: only {which} is ticked.")
+    return sentences
 
 
 def apply(month: Month, people: List[Person], replies: List[Json]) -> int:
