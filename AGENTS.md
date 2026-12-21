@@ -389,6 +389,63 @@ cost a bug report.
   every state change: keep inputs alive with `replaceKeepingFocus` and
   `data-focus-id`, or build the form once (see `pages/settings.js`).
 
+## Tasks, bugs and ideas: the Taskbook
+
+Work still to do is tracked in **Taskbook**, the team's tracker: one
+Markdown file per item, in a shared data folder that Taskbook commits and
+syncs by itself. Rota Planner is the project `ROTA` (`projects/rota/`). The
+data folder is the one named in `~/.config/taskbook/config.json`
+(`dataDir`, usually `~/team-tasks`); its address is private and is not
+written here. Its file format is in the folder's `TASKBOOK-GUIDE.md`
+(`taskbook guide` prints it): read it before writing an item.
+
+**When the user asks to add a task, a bug or a feature:**
+
+1. Get the id: `taskbook next-id rota --data <data folder>`.
+2. Write `projects/rota/items/ROTA-<n>.md` with the fields the guide lists,
+   in its order. At least: `id`, `title`, `type` (task, bug or feature),
+   `status`, `priority`, `section`, `labels`, `created` and `updated`
+   (`date -u +%FT%TZ`, never guessed), `created_by` (the person in
+   `taskbook.yml` whose e-mail is `git config user.email` in the data folder).
+   - `status`: a report nobody has looked at yet is `triage`; work the user
+     has decided on is `backlog` (accepted) or `todo` (planned).
+   - `section`: `Program` for changes to this repository, `DPIA` for the
+     data protection actions people carry out. `labels` come from
+     `project.yml` (`gdpr`, `privacy`, `security`, `sync`, `print`, `ui`…).
+   - `blocked_by` when one item needs another first; `parent` for the parts
+     of a bigger one; `related` for the rest.
+3. The **title** says what the user gets, in plain words, like a commit
+   message. The **description** says why (the report, the risk, the
+   decision), what was decided, and what is still open. A checklist is fine.
+4. A **directive** (instructions for an AI agent) only for work an agent can
+   do in this repository; never for what only a person can do (forms,
+   accounts, notices, talking to people). Start from the project's template
+   for the item's type (`directive_templates` in `project.yml`) and fill it
+   in: what to do and where (modules, screens, the function to copy), the
+   decisions already made, what not to touch, "Done when" (what the
+   coordinator can do, which tests prove it, the full test command), and the
+   template's Rules line unchanged. A directive is code someone will run:
+   write one only when the user asks for it, and never put a secret in it.
+5. **Privacy**: the data folder is synchronised to a hosting service, and the
+   same rule as this repository applies. No real names, e-mail addresses,
+   comments, health details or anything that identifies the centre's people:
+   describe a case with invented data, as in the tests.
+6. Check the files with `taskbook check --data <data folder>`. Don't run git
+   in the data folder: Taskbook commits and syncs.
+
+**Working on an item:** the branch is `rota-<n>-short-title`. The commit
+message stays plain English saying what the user gets, with `Fixes
+ROTA-<n>` as its last line before the `Co-Authored-By` line. Once the work is
+done, the item goes to `review`; it is closed (`done`, with `resolution` and
+`closed`) only when the user says so.
+
+**Running a directive** (from Taskbook's *Run with Claude*, or `taskbook
+run ROTA-<n>`) works in a worktree on its own branch and commits nothing.
+Each computer needs, once: `taskbook agent checkout ROTA <this folder>` and
+`taskbook agent allow ROTA "python3 -W error -m unittest discover -s tests -t ."`.
+The run cannot open a browser or run the reviews: everything in "Before you
+say it is done" below still applies before the work is merged.
+
 ## Before you say it is done
 
 - `python3 -W error -m unittest discover -s tests -t .` passes.
