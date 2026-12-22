@@ -1,6 +1,6 @@
 """The "Event day" numbers of older files, carried over.
 
-Until format 8 a usual task could have, besides its number for each weekday,
+Until format 10 a usual task could have, besides its number for each weekday,
 an "Event day" number (``headcount["event"]``): on the days of any event, at
 least that many. A day's kind could also be chosen by hand ("Usual day",
 "Event day": ``Month.day_types``), and an event said which kind its days were
@@ -30,7 +30,7 @@ content (``sync.content_hash``): a document is never rewritten because it was
 read, only when someone really saves a change. Two computers reading the same
 document build the same record; no id is made.
 
-The old rule is copied here, privately, as the program of formats 7 and 8 had it, so
+The old rule is copied here, privately, as the programs up to format 10 had it, so
 that later changes to ``demand.py`` never change what an old file meant.
 """
 
@@ -79,7 +79,7 @@ def catalog_is_old(document: Any) -> bool:
         isinstance(types, list) and any(isinstance(t, dict) and tasks_are_old(t.get("tasks")) for t in types))
 
 
-# ---- The old rule (formats 7 and 8), as it was ----------------------------------
+# ---- The old rule (until format 10), as it was ----------------------------------
 
 def _numbers(counts: Dict[str, int]) -> List[int]:
     """A task's number for each weekday (from its ``headcount``), Monday first."""
@@ -139,7 +139,7 @@ def _old_closure(month: Month, task: Task, iso: str) -> Optional[Marker]:
 
 
 def _old_required(month: Month, by_hand: Dict[str, str], kinds: Sequence[str]) -> Dict[Tuple[str, str], int]:
-    """What ``demand.required`` gave for this month until format 8."""
+    """What ``demand.required`` gave for this month until format 10."""
     needs: Dict[Tuple[str, str], int] = {}
     archived_areas = {a.id for a in month.areas if a.archived}
     for task in month.tasks:

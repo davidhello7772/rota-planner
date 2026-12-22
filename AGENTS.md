@@ -116,6 +116,7 @@ rotaplanner/
   model.py          records (dataclasses) + JSON round trip; SCHEMA_VERSION
   store.py          the data folder: atomic writes, backups, MIGRATIONS
   demand.py         how many people each task needs each day (and an event's number for a usual task)
+  eventdays.py      the "Event day" numbers of older files, carried over to the events where records are built
   schedule.py       a month's assignments, indexed; a task "as it is on a day"
   eligibility.py    RULES: who may do what, and how good a choice they are
   checks.py         state of each assignment (ok / warn / conflict / forced / guest)
@@ -204,10 +205,15 @@ Recipes:
   (`sync.rank`), so a field that is renamed or re-expressed is read where
   the record is built (`from_dict`, by the presence of the old key, never by
   the version number, without changing the dict), as for the monthly targets
-  of format 5 (`Person.from_dict`, `Settings.from_dict`). A field that an
+  of format 5 (`Person.from_dict`, `Settings.from_dict`) and the "Event day"
+  numbers of format 10 and before (`eventdays.py`, from `Month.from_dict`,
+  `Catalog.from_dict`, `ConfigTemplate.from_dict`). A field that an
   older program would silently drop when saving also bumps the version, with
   a step that changes nothing, so that an older copy refuses the newer files
-  (format 7: `Event.needs`, `EventType.needs`).
+  (format 7: `Event.needs`, `EventType.needs`; format 8: `Person.email`;
+  format 9: `people.json`'s `erased`; format 10: `Settings.keep_past_months`,
+  `Person.removed_on`; format 11: no more "Event day" number, which an older copy
+  would offer again).
 - **A new printed document**: a function in `exporters/documents.py`
   returning a `Document`, a `kind` in `App._document_body`, styles in
   `web/css/print.css`, a card in `web/js/pages/publish.js`.
@@ -230,7 +236,7 @@ Recipes:
 | event's number | the people a usual task needs a day during one event (`Event.needs`; 0 is "not needed"); its type remembers it for new events (`EventType.needs`) |
 | Event settings | the one small window of an event: name, type, days; "See or change its tasks" opens the board on it |
 | **the board** | Tasks & Areas: two sides, the month at the top / the typical month with the event types; "Show" chooses the usual tasks, an event or an event type |
-| **rota to fill** | the Build screen: always shows every task, event tasks included |
+| **rota to fill** | the Build screen: always shows every task, event tasks included (the same task of several events shares one line) |
 | **printed main rota** | the month grid on paper; an event's tasks are on it only if the event says so (`Month.on_main_rota(task)`) |
 | event rota | one event day by day; always shows all its tasks |
 | print template | a saved way to print the main rota: paper, areas, options |
@@ -260,15 +266,31 @@ cost a bug report.
 - **A shift belongs to the month of its date.** The Event view can show days
   of another month: actions must target `monthOf(date)` (`actions.js`), and
   the other month's view lives in `state.session.otherMonths`.
-- **Demand has four layers**: the task's own number (by weekday, raised on
-  event days by its "Event day" number); an event's number for a usual task
-  (`demand.event_need`: exactly that many on the event's days, the larger
-  when two events name it); closures; a number typed for one day. Every
-  consumer reads `demand.required`; "usually" on screen is made in Python
-  (`month_setup.usually_text`, `demand.day_need`). A lower number settles
-  the placements (`month_setup.settle_places`): people move down, regular-week
-  placements beyond it are taken off (kept for Undo), hand-made ones stay,
-  also in the other month of an event over two (`sync_item`).
+- **Demand has four layers**: the task's own number, by weekday only
+  (Monday to Sunday; a task of an event only on the days of its event it is
+  set for); an event's number for a usual task (`demand.event_need`: exactly that
+  many on the event's days, the larger when two events name it); closures; a
+  number typed for one day. Every consumer reads `demand.required` (or
+  `demand.rule_headcount` before closures and numbers typed); "usually" on
+  screen is made in Python (`month_setup.usually_text`, `demand.day_need`,
+  and `month_setup.during_events` for what the events say in a task's form).
+  A lower number settles the placements (`month_setup.settle_places`): people
+  move down, regular-week placements beyond it are taken off (kept for Undo),
+  hand-made ones stay, also in the other month of an event over two
+  (`sync_item`). Older files had an "Event day" number (`headcount["event"]`)
+  and days made event days by hand: `eventdays.py` carries them over to the
+  events, the event types and numbers typed for one day, so a rota already
+  made needs the same people. It keeps its own private copy of the old rule:
+  do not "simplify" it into a call to `demand.py`, or old files would change
+  meaning whenever demand changes.
+- **The same task of several events is one line** (hot chocolate on the first
+  day of each retreat), on the rota to fill and on paper. One rule,
+  `month_setup.shared_lines`, used by `exporters/documents.month_rota_rows`
+  (printed main rota, weekly sheets, Excel) and `view.month_view` (each task's
+  `line`, a day's `line_time` when it is at another time, the line's
+  `line_need`). The grid groups by the `line` the server sends and every chip
+  keeps its own task id: each event still owns its copy. The Event view never
+  joins.
 - **The board follows the month at the top.** Tasks & Areas reads
   `state.session.tasksLens`; `openBoard(lens)` (`ui.js`) is the one way
   another screen asks for it. An event and an event type are drawn by the

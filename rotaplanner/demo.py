@@ -447,9 +447,15 @@ def demo_month(catalog: Catalog, people: List[Person], settings: Settings, rng: 
         event.tasks_on_main_rota = event_type.tasks_on_main_rota
         month_setup.add_type_tasks(month, event.id, event_type, catalog.areas)
         month_setup.add_type_needs(month, event.id, event_type)
-    # One task changed for this event only (the type still says 2).
-    hot_chocolate = next(t for t in month_setup.event_tasks(month, "event-mini-break") if t.name == "Hot chocolate")
-    hot_chocolate.headcount = {"default": 3}
+    # Tasks changed for this event only: more hot chocolate (the type still says 2),
+    # registration later, after work on a Friday (the type says 16:00). Both retreats'
+    # copies still share a line on the rota, with the other number and the other time.
+    own = {t.name: t for t in month_setup.event_tasks(month, "event-mini-break")}
+    own["Hot chocolate"].headcount = {"default": 3}
+    registration = own["Retreat registration"]
+    registration.start, registration.end = "17:00", "19:00"
+    registration.periods = editing.periods_for_times(registration.start, registration.end)
+    registration.hours = editing.duration_hours(registration.start, registration.end) or 0.0
     _add_open_day_tasks(month, catalog)
     month.markers = [
         Marker(id="marker-volunteers", kind="offrota", label="Volunteers’ day",

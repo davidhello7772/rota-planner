@@ -258,7 +258,7 @@ class EventNeedsTest(unittest.TestCase):
         self.assertEqual(self.festival.needs, {})
 
     def test_a_lower_number_moves_people_down_and_frees_regulars_only(self):
-        # The helper needs 3 on the festival's days (its "Event day" number).
+        # The helper's places on the festival's days, filled up to the third.
         self.month.assignments = [
             Assignment("helper", "2026-12-04", 1, person_id="ana", source="regular"),   # moves down to 0
             Assignment("helper", "2026-12-05", 0, person_id="ben", source="regular"),

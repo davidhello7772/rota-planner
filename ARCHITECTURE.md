@@ -6,12 +6,14 @@ build step, nothing to install, nothing loaded from the internet.
 ```
 model.py          records (dataclasses) and their JSON round trip
 store.py          data folder: atomic writes, backups, format migrations
-demand.py         how many people each task needs each day (day types, closures)
+demand.py         how many people each task needs each day (by weekday, events' numbers, closures)
+eventdays.py      the "Event day" numbers of older files, carried over where records are built
 schedule.py       a month's assignments, indexed; a task "as it is on a day"
 eligibility.py    the rules: who may do what, and how good a choice they are
 checks.py         state of each assignment (ok, warning, conflict, forced, guest)
 months.py         regular week, assign, one-day changes
-month_setup.py    new month from the previous one; events, closures, notes; hours overview
+month_setup.py    new month from the previous one; events, closures, notes; hours overview;
+                  the same task of several events on one line
 availability.py   reading the availability form's replies, matching by e-mail fingerprint then name
 emails.py         e-mail addresses: kept with the people, recognised by a one-way fingerprint
 erasure.py        deleting someone for good, in the records and in stored documents
@@ -87,10 +89,23 @@ decides what is printed on the main rota; the Build grid still shows the other
 event tasks (marked "event rota only") since they must be staffed, unless hidden
 with the toolbar. The event's own rota always shows them all.
 
-An event can also give a usual task its own number of people a day during it
-(`Event.needs`: task id → people, 0 for not needed); on the event's days the
-task needs exactly that number (`demand.event_need`, the larger when two
-events name it), while closures and numbers typed for one day still win. Its
+Each event owns its copy of a task, so two retreats would each add a line of
+hot chocolate. Outside the Event view, the same task of several events of the
+month shares one line instead: `month_setup.shared_lines` is the one rule (the
+same name; tasks of different events needed on different days; a task cut
+into several times joins time by time; a task with times never joins one
+without; an archived task, or a task kept off the printed main rota with one
+printed, never joins). `exporters/documents.month_rota_rows` uses it for the
+printed main rota, the weekly sheets and the Excel file (a day at another time
+writes that time in its box), and `view.month_view` for the rota to fill: each
+task says its `line`, a day at another time its `line_time`, the line its
+`line_need`. The grid only groups by `line`; every chip keeps its own task.
+
+A usual task says how many people it needs on each weekday, Monday to
+Sunday, and nothing else. An event can give it its own number of people a day
+during it (`Event.needs`: task id → people, 0 for not needed); on the event's
+days the task needs exactly that number (`demand.event_need`, the larger when
+two events name it), while closures and numbers typed for one day still win. Its
 type remembers such numbers (`EventType.needs`) and each new event of the type
 gets a copy (`month_setup.add_type_needs`); events already planned keep
 theirs. When a number goes down, the placements are settled as when a task's
@@ -173,7 +188,8 @@ saves it. Once saved, the file holds the weekly key only.
 Format 7 lets an event and an event type say how many people a usual task
 needs during the event (`Event.needs`, `EventType.needs`: task id → people,
 0 for not needed). Its step changes nothing but the number, so that an older
-program refuses the newer files instead of dropping these numbers.
+program refuses the newer files instead of dropping these numbers. Format 8
+does the same for people's e-mail addresses (`Person.email`).
 
 Format 9 lets `people.json` list the ids of the people deleted for good
 (`"erased"`). Its step changes nothing but the number, so that an older
@@ -185,6 +201,19 @@ Format 10 lets `settings.json` say how long past months are kept
 the day someone was removed from the list (`removed_on`). Its step changes
 nothing but the number, so that an older program refuses the newer files
 instead of dropping them.
+
+Format 11 drops the "Event day" number of a task (`headcount["event"]`), the
+kinds of day set by hand (`Month.day_types`, `Catalog.day_types`) and an
+event's kind of day (`Event.day_type`): what an event needs is said by the
+event. Its step changes nothing but the number, so that an older program,
+which would offer the "Event day" number again, refuses the newer files. The
+numbers of older files are carried over where the records are built, like the
+monthly targets (`eventdays.py`, from `Month.from_dict`, `Catalog.from_dict`,
+`ConfigTemplate.from_dict`): each event and event type gets the number, and a
+day whose need could not be said that way keeps it as a number typed for that
+day, so every rota already made needs the same people. `eventdays.py` keeps
+its own copy of the old rule, so that later changes to `demand.py` never
+change what an old file meant.
 
 ## Security and privacy
 

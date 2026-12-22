@@ -181,8 +181,8 @@ folder.
    event*, at the end of their list; the message then offers *Its tasks*, and
    *N tasks →* on an event's line shows them in Tasks & Areas), closed days
    (with the tasks still needed, such as security) and notes (*Add a closure
-   or note*). Click a day on the calendar to treat it as an event day or
-   a usual day, or to add an event that starts that day.
+   or note*). Click a day on the calendar to see what is on it, close it, add
+   a note, or add an event that starts that day.
 2. **Availability**: paste the form's replies (or choose its CSV / Excel
    file), check the doubtful names, save. See who has not replied (*Copy names*
    for a reminder), tick the comments once dealt with, click anyone to change
@@ -242,9 +242,9 @@ folder.
 
 ## Events
 
-An event (retreat, festival…) makes its days "event days", on which usual
-tasks use their *Event day* number of people, unless the event says its own
-number for a task (see below). It can have **tasks of its
+A usual task says how many people it needs from Monday to Sunday; during an
+event (retreat, festival…), the event says how many it needs when that is not
+the usual number (see below). An event can have **tasks of its
 own**: in *Set up › Events and retreats*, press *Add an event* (the last line
 of the list) and give its name, days and **type**; it gets the tasks of that
 type, and the message says how many, with *Its tasks* to see them. They are
@@ -276,7 +276,11 @@ event's task, tick *Also for every new …* (*Also change it in the … type*
 when the type has it): the type gets the task as saved, for the events of
 that type added later; events already planned keep theirs.
 Every task is always on the rota to fill; *Print its tasks on the main rota
-too*, on the event's board, decides the printed main rota. An event can run from the end of a
+too*, on the event's board, decides the printed main rota. The same task of
+several events (hot chocolate on the first day of each retreat) is one line on
+the rota to fill (each event's name under it) and on the printed main rota; a
+day at another time says so (a clock on screen, the time written in the box
+on paper). An event can run from the end of a
 month into the next: it stays one event, planned and printed whole.
 
 A **usual task can need more people, fewer or nobody during an event** (the
@@ -290,7 +294,10 @@ every day of the event; a closure, or a number typed for one day on the rota,
 still wins. With a lower number, regular-week placements beyond it are taken
 off (Undo puts them back) and people placed by hand stay, flagged. Tick *Also
 for every new …* and the event's type remembers the number; a type's board has
-the same cards, and every new event of that type starts with them.
+the same cards, and every new event of that type starts with them. A usual
+task's own form lists, under *How many people?*, what each event says for it.
+The *Event day* numbers of older versions were carried over: every event and
+event type now says them, and the rotas already made need the same people.
 
 ## Working on the rota
 
