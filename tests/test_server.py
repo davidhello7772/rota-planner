@@ -8,7 +8,7 @@ from pathlib import Path
 from rotaplanner.app import App
 from rotaplanner.model import Assignment
 from rotaplanner.months import create_month
-from rotaplanner.server import TOKEN_HEADER, create_server, host_allowed, is_loopback
+from rotaplanner.server import PEN_FREE, TOKEN_HEADER, create_server, host_allowed, is_loopback
 from rotaplanner.store import Store
 
 from . import helpers as h
@@ -780,6 +780,68 @@ class WeeklyLimitNextDoorTest(TwoMonthsServed, unittest.TestCase):
         self.assertIn("Already has 1 shift that week (limit 1)", refused["error"])
         self.assertEqual(self.json("GET", "/api/months/2026-12")[1]["cells"]["supper|2026-12-02"]["slots"][0]["person"],
                          "ben")
+
+
+class CopyOrMoveTasksTest(TwoMonthsServed, unittest.TestCase):
+    """"Copy or move tasks": what the window shows, the copy itself on both sides, the refusals."""
+
+    def setUp(self):
+        self.serve(h.people(), create_month(h.catalog(), 2026, 11), h.month())
+
+    def test_the_window_and_the_copy_in_a_month(self):
+        setup = self.json("POST", "/api/months/2026-12/events/save",
+                          {"event": {"name": "Winter festival", "start": "2026-12-04", "end": "2026-12-06"}})[1]
+        festival = setup["events"][0]["id"]
+        status, shown = self.json("GET", "/api/tasks/copy-choices?scope=2026-12&from=usual")
+        self.assertEqual(status, 200)
+        self.assertEqual((shown["scope"], shown["title"], shown["from"]["label"]),
+                         ("2026-12", "Copy or move tasks", "Usual tasks of December 2026"))
+        self.assertEqual([p["value"] for p in shown["places"]], [festival])
+        status, done = self.json("POST", "/api/months/2026-12/tasks/copy",
+                                 {"from": "usual", "to": festival, "ids": ["lunch", "night"], "move": False})
+        self.assertEqual(status, 200)
+        self.assertEqual(done["copy"]["text"], "2 tasks copied to Winter festival, from the usual tasks")
+        self.assertEqual(sorted(t["name"] for t in done["events"][0]["tasks"]), ["Lunch cook", "Night guard"])
+        self.assertEqual(done["history"]["undo"]["label"], done["copy"]["text"])
+        shown = self.json("GET", f"/api/tasks/copy-choices?scope=2026-12&from={festival}")[1]
+        self.assertEqual([p["value"] for p in shown["places"]], ["usual"])
+        # Again: the event has those names already; nothing changes and it says why.
+        status, refused = self.json("POST", "/api/months/2026-12/tasks/copy",
+                                    {"from": "usual", "to": festival, "ids": ["lunch"]})
+        self.assertEqual(status, 400)
+        self.assertEqual(refused["error"], "Nothing copied: Lunch cook: Winter festival already has a task with this name.")
+        self.assertEqual(refused["copy"]["copied"], 0)
+        status, view = self.json("POST", "/api/months/2026-12/undo", {})
+        self.assertEqual((status, view["did"]["text"]), (200, f"Undone: {done['copy']['text']}"))
+
+    def test_the_copy_in_the_typical_month(self):
+        made = self.json("POST", "/api/event-types/save", {"type": {"name": "Retreat"}})[1]
+        retreat = made["event_types"][0]["id"]
+        status, shown = self.json("GET", "/api/tasks/copy-choices?scope=typical")
+        self.assertEqual((status, shown["from"]["label"], shown["places"][0]["value"]),
+                         (200, "Usual tasks of the typical month", retreat))
+        status, done = self.json("POST", "/api/tasks/copy", {"from": "usual", "to": retreat, "ids": ["supper"], "move": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(done["copy"]["text"], "Task moved to the “Retreat” type: Supper cook")
+        self.assertEqual([t["name"] for t in done["event_types"][0]["tasks"]], ["Supper cook"])
+        self.assertTrue(next(t for t in done["catalog"]["tasks"] if t["id"] == "supper")["archived"])
+
+    def test_refusals(self):
+        for path, body in (("/api/months/2026-12/tasks/copy", {"from": "usual", "to": "gone", "ids": ["lunch"]}),
+                           ("/api/months/2026-12/tasks/copy", {"from": "usual", "to": "usual", "ids": ["lunch"]}),
+                           ("/api/months/2026-12/tasks/copy", {"from": "usual", "to": "usual", "ids": []}),
+                           ("/api/tasks/copy", {"from": "usual", "to": "type-gone", "ids": ["lunch"]}),
+                           ("/api/tasks/copy", {"from": "usual", "to": "usual", "ids": ["nothing"]})):
+            status, answer = self.json("POST", path, body)
+            self.assertEqual(status, 400, (path, body))
+            self.assertTrue(answer["error"])
+        self.assertEqual(self.json("GET", "/api/tasks/copy-choices?scope=2026-12&from=gone")[0], 400)
+        self.assertEqual(self.json("GET", "/api/tasks/copy-choices?scope=2031-01")[0], 400)
+        self.assertEqual(self.json("GET", "/api/months/2026-12/setup")[1]["history"]["undo"], None)  # nothing recorded
+
+    def test_copying_changes_shared_data_so_it_needs_the_pen(self):
+        for path in ("/api/tasks/copy", "/api/months/2026-12/tasks/copy"):
+            self.assertIsNone(PEN_FREE.fullmatch(path), path)
 
 
 if __name__ == "__main__":

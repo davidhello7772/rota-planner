@@ -265,7 +265,13 @@ people, then 17:00–19:00 for one): open it and press *+ Add another time*
 under *When*. Each time is filled on its own; name, area, skill and days are
 shared. A new task of an event or of a type can **start from** one that
 exists: *Start from* lists the usual tasks, those of the event types and of
-the other events; choose one, then change what differs. In the form of an
+the other events; choose one, then change what differs. To **copy or move**
+tasks that exist, one or several, between the usual tasks and an event (or
+from one event to another; in the typical month, the event types), press
+*Copy or move tasks…* at the right of the *Show* row, or *Copy or move…* in a
+task's form: tick the tasks, choose where they go, then *Copy* or *Move*.
+Moving removes an event's task and archives a usual task, taking off whoever
+was placed on it; in a month, *Undo* puts everything back. In the form of an
 event's task, tick *Also for every new …* (*Also change it in the … type*
 when the type has it): the type gets the task as saved, for the events of
 that type added later; events already planned keep theirs.

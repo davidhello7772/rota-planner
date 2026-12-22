@@ -68,6 +68,7 @@ MONTH_ACTIONS = {
     "events/tasks/add-type": "add_type_tasks",
     "events/save-as-type": "save_event_as_type",
     "events/needs/save": "save_event_need",
+    "tasks/copy": "copy_tasks",
     "markers/save": "save_marker",
     "markers/delete": "delete_marker",
     "daytype": "set_day_type",
@@ -103,6 +104,7 @@ SETUP_ACTIONS = {
     "tasks/times": "task_times",
     "tasks/duplicate": "duplicate_task",
     "tasks/order": "order_tasks",
+    "tasks/copy": "copy_setup_tasks",
     "config/use": "use_config",
     "templates/save": "save_template",
     "templates/delete": "delete_template",
@@ -170,6 +172,8 @@ def build_routes(app: App) -> List[Route]:
         ("GET", r"/api/config", lambda q, b: app.config(q.get("scope", ""))),
         # "Start from" in the form of a new task of an event or a type: only looks (no pen).
         ("GET", r"/api/tasks/starting-points", lambda q, b: app.starting_points(q)),
+        # "Copy or move tasks": what the window shows (only looks).
+        ("GET", r"/api/tasks/copy-choices", lambda q, b: app.copy_choices(q)),
         ("GET", r"/api/new-month", lambda q, b: app.new_month_info()),
         ("GET", r"/api/exports", lambda q, b: app.exports_info()),
         ("POST", r"/api/months/create", lambda q, b: app.create_month(b)),

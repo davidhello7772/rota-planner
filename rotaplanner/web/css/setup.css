@@ -329,7 +329,7 @@ a.tile:hover { border-color: var(--line-strong); }
 .drawer-head h2, .modal-head h2 { margin: 0; font-size: var(--fs-lg); }
 .drawer-head p, .modal-head p { margin: 2px 0 0; font-size: var(--fs-sm); }
 .drawer-body, .modal-body { flex: 1; overflow: auto; padding: var(--space-4) var(--space-6); display: flex; flex-direction: column; gap: var(--space-3); }
-.drawer-foot, .modal-foot { display: flex; gap: var(--space-2); align-items: center; justify-content: flex-end; padding: var(--space-3) var(--space-6); border-top: 1px solid var(--line); background: var(--surface-2); }
+.drawer-foot, .modal-foot { display: flex; gap: var(--space-2); align-items: center; justify-content: flex-end; flex-wrap: wrap; padding: var(--space-3) var(--space-6); border-top: 1px solid var(--line); background: var(--surface-2); }
 /* A window that changes the shared data, while another computer edits: look only (components.js). */
 .change-fields { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
 .look-slot:empty { display: none; }
@@ -371,6 +371,22 @@ a.tile:hover { border-color: var(--line-strong); }
 .empty-start p { margin: 0; }
 .empty-start .card-actions { flex-wrap: wrap; }
 .quick-fill { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+
+/* Tasks & Areas: "Copy or move tasks" (copytasks.js), the tasks to tick by area. The list
+   scrolls on its own, so the place and Copy / Move stay in sight under a long one. */
+.copy-list { display: flex; flex-direction: column; gap: var(--space-3); max-height: min(20rem, 40vh); overflow: auto;
+  padding: var(--space-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.copy-area { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.copy-area legend { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); margin-bottom: var(--space-1);
+  font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
+.copy-task { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); cursor: pointer; }
+.copy-task:hover { background: var(--chip); }
+.copy-task input { flex: none; margin: 0.125rem 0 0; accent-color: var(--accent); }
+.copy-task-text { display: flex; flex-direction: column; min-width: 0; }
+.copy-task-name { font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
+.copy-task-line { font-size: var(--fs-xs); color: var(--text-3); }
+.copy-task-placed { color: var(--text-2); }
+.change-fields:disabled .copy-task { cursor: default; }
 @media (max-width: 760px) {
   .scope-row .segmented { max-width: 100%; }
   .scope-row .segmented button { height: auto; min-height: calc(var(--control-h) - 4px); padding-block: var(--space-1); white-space: normal; }

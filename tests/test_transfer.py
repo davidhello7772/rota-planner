@@ -133,7 +133,13 @@ class TransferTest(unittest.TestCase):
             task = documents["months/2026-12.json"]["tasks"][0]
             task["name"], task["skill_id"] = None, documents["catalog.json"]["skills"][0]["id"]
 
-        for change in (typical_task_without_a_number, type_task_without_a_number, month_task_with_a_skill_and_no_name):
+        def type_task_in_an_area_that_is_not_an_id(documents):
+            # Only the window "Copy or move tasks" puts a type's tasks in the order of the areas.
+            task = dict(documents["catalog.json"]["tasks"][0], id="type-task", area_id=["kitchen"])
+            documents["catalog.json"]["event_types"] = [{"id": "t", "name": "Festival", "tasks": [task]}]
+
+        for change in (typical_task_without_a_number, type_task_without_a_number, month_task_with_a_skill_and_no_name,
+                       type_task_in_an_area_that_is_not_an_id):
             documents = json.loads(json.dumps(transfer._documents(self.here)))
             change(documents)
             with self.assertRaises(transfer.TransferError, msg=change.__name__):

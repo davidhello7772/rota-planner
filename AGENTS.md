@@ -133,6 +133,7 @@ rotaplanner/
   updates.py        is there a newer version (git fetch), and installing it on a yes
   desktop.py        the program on this computer: uninstalling from the window, the old Update icon
   editing.py        set-up changes: people, tasks, event types, print templates…
+  taskcopy.py       copying or moving tasks between the usual tasks and an event (or an event type)
   solver.py         prefill, rebalance, shortages, ideas
   workload.py       a person's hours against their target: every figure and sentence (3.3 / 3.5 h a week)
   report.py tips.py view.py   what the Check screen, the Assistant and the grid show
@@ -161,7 +162,8 @@ changes: the list of a month's steps), `api.js`,
 side panel), `pages/` (one module per screen; `pages/tasks.js` is the shell
 of the board of Tasks & Areas, drawn by `pages/tasks-usual.js` and
 `pages/tasks-event.js`), `taskform.js` (the form of a task: usual, of an
-event, of an event type), `events.js` (Event settings, an event as the board
+event, of an event type), `copytasks.js` (the window "Copy or move tasks",
+from a board or from a task's form), `events.js` (Event settings, an event as the board
 shows it), `eventneed.js` (a usual task's number during an event),
 `origin.js` (where an event's task comes from: the marks and their legend),
 `skills.js` (the Skills window, "Skill needed"), `schedules.js`, `googlescript.js` (the steps at Google shared by both scripts), `mailer.js` / `syncsetup.js` / `backup.js` / `updates.js` (the
@@ -278,6 +280,14 @@ cost a bug report.
   undoable), then the catalog (saved at once, not undone). An event's task
   is linked to its type's by NAME (`month_setup._same_name`); a number for
   a usual task by the task's id (the same in every month).
+- **Copying or moving tasks goes through `taskcopy.py`, for both sides.** A
+  place is the usual tasks or one event of the same month (typical side: the
+  usual tasks or one event type); never across sides. Move archives a usual
+  task (never deleted: the regular week and events' numbers refer to it) and
+  removes an event's or a type's, with whoever was placed on it; in a month
+  it is one step (`App.copy_tasks`, spread to an event over two months), in
+  the typical month saved at once (`App.copy_setup_tasks`). Every sentence of
+  the window, and what a copy becomes, comes from `taskcopy.choices`.
 - **Rules see the nearby days of the months next door.** Wherever rules are
   evaluated, `Schedule(..., around=App._around(month_id))` gets the month
   before and after (read only, never changed); a night on the 31st clashes

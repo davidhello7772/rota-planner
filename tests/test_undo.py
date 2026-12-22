@@ -10,6 +10,8 @@ from pathlib import Path
 
 from rotaplanner.app import ApiError, App
 from rotaplanner.history import unpack
+from rotaplanner.model import Assignment
+from rotaplanner.months import create_month
 from rotaplanner.solver import Proposal
 from rotaplanner.store import Store
 
@@ -669,6 +671,159 @@ class UndoTest(unittest.TestCase):
         self.app.history_list(M)
         self.app.history_go(M, {"to": steps[4].id})
         self.assertEqual(files(), before)
+
+
+class CopyOrMoveTasksTest(unittest.TestCase):
+    """Copying or moving tasks of a month: one step, undone and redone whole, also for
+    an event over two months (December and January)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = Store(Path(self.tmp.name))
+        self.store.save_catalog(h.catalog())
+        self.store.save_people(h.people())
+        self.store.save_month(h.month())
+        self.store.save_month(create_month(h.catalog(), 2027, 1))
+        self.app = App(self.store, today=date(2026, 12, 1))
+
+    def event(self, name, start, end):
+        result = self.app.save_event(M, {"event": {"name": name, "start": start, "end": end}})
+        return next(e["id"] for e in result["events"] if e["name"] == name)
+
+    def add_task(self, event_id, name, month_id=M):
+        self.app.save_event_task(month_id, {"task": {"event_id": event_id, "name": name, "area_id": "kitchen",
+                                                     "times": [{"start": "15:00", "end": "16:00", "people": 1}]}})
+        return next(t.id for t in self.app.month(month_id).tasks if t.event_id == event_id and t.name == name)
+
+    def names(self, event_id, month_id=M):
+        return sorted(t.name for t in self.app.month(month_id).tasks if t.event_id == event_id)
+
+    def label(self):
+        return self.app.history.top(M).label
+
+    def test_one_step_with_a_plain_name_and_undo_puts_tasks_and_people_back(self):
+        festival = self.event("Winter festival", "2026-12-04", "2026-12-06")
+        tea = self.add_task(festival, "Tea")
+        self.app.month(M).assignments.append(Assignment(tea, "2026-12-05", 0, person_id="ana"))
+        self.app.month(M).assignments.append(Assignment("lunch", "2026-12-02", 0, person_id="ben"))
+        steps = len(self.app.history.stacks(M)[0])
+        result = self.app.copy_tasks(M, {"from": festival, "to": "usual", "ids": [tea], "move": True})
+        self.assertEqual(len(self.app.history.stacks(M)[0]), steps + 1)
+        self.assertEqual(self.label(), "Task moved to the usual tasks: Tea · 1 placement taken off")
+        self.assertEqual(result["copy"]["text"], self.label())
+        self.assertIn("events", result)  # what Set up shows, as after any change to an event
+        self.assertEqual(self.names(festival), [])
+        result = self.app.copy_tasks(M, {"from": "usual", "to": festival, "ids": ["lunch", "supper"], "move": True})
+        self.assertEqual(self.label(), "2 tasks moved to Winter festival, from the usual tasks · 1 placement taken off")
+        self.assertEqual(self.names(festival), ["Lunch cook", "Supper cook"])
+        self.app.undo(M, {})
+        month = self.app.month(M)
+        self.assertFalse(next(t for t in month.tasks if t.id == "lunch").archived)
+        self.assertIn(("lunch", "2026-12-02"), [(a.task_id, a.date) for a in month.assignments])
+        self.assertEqual(self.names(festival), [])
+        self.app.undo(M, {})
+        self.assertEqual(self.names(festival), ["Tea"])
+        self.assertIn(tea, [a.task_id for a in self.app.month(M).assignments])
+        self.app.redo(M, {})
+        self.app.redo(M, {})
+        self.assertEqual(self.names(festival), ["Lunch cook", "Supper cook"])
+        self.assertTrue(next(t for t in self.app.month(M).tasks if t.id == "lunch").archived)
+        self.assertEqual(self.app.month(M).assignments, [])
+        self.assertEqual(self.store.load_month(M).to_dict(), self.app.month(M).to_dict())  # saved
+
+    def test_nothing_copied_records_nothing_and_says_why(self):
+        festival = self.event("Winter festival", "2026-12-04", "2026-12-06")
+        calm = self.event("Silent retreat", "2026-12-10", "2026-12-11")
+        tea = self.add_task(festival, "Tea")
+        self.add_task(calm, "tea")
+        steps = len(self.app.history.stacks(M)[0])
+        before = self.app.month(M).to_dict()
+        with self.assertRaises(ApiError) as caught:
+            self.app.copy_tasks(M, {"from": festival, "to": calm, "ids": [tea], "move": True})
+        self.assertEqual(str(caught.exception), "Nothing moved: Tea: Silent retreat already has a task with this name.")
+        self.assertEqual(caught.exception.payload["copy"]["left_out"][0]["name"], "Tea")
+        self.assertEqual(len(self.app.history.stacks(M)[0]), steps)
+        self.assertEqual(self.app.month(M).to_dict(), before)
+        with self.assertRaises(ValueError):  # a task that is not there: nothing changes either
+            self.app.copy_tasks(M, {"from": festival, "to": calm, "ids": ["lunch"]})
+        self.assertEqual(len(self.app.history.stacks(M)[0]), steps)
+
+    def test_an_event_over_two_months_as_the_source(self):
+        new_year = self.event("New Year retreat", "2026-12-30", "2027-01-02")
+        tea = self.add_task(new_year, "Tea")
+        january = self.app.month("2027-01")
+        self.assertEqual(self.names(new_year, "2027-01"), ["Tea"])
+        january.assignments.append(Assignment(tea, "2027-01-02", 0, person_id="cleo"))
+        self.store.save_month(january)
+        result = self.app.copy_tasks(M, {"from": new_year, "to": "usual", "ids": [tea], "move": True})
+        self.assertEqual(result["copy"]["notes"],
+                         ["New Year retreat also runs in January 2027: whoever was placed on them there is taken "
+                          "off too; the usual tasks there are not changed."])
+        self.assertEqual(self.names(new_year, "2027-01"), [])  # the event's copy in January follows
+        self.assertEqual(self.app.month("2027-01").assignments, [])
+        self.assertFalse(any(t.name == "Tea" for t in self.app.month("2027-01").tasks))  # January's usual tasks: as they were
+        self.app.undo(M, {})
+        self.assertEqual(self.names(new_year, "2027-01"), ["Tea"])
+        self.assertEqual([(a.task_id, a.person_id) for a in self.app.month("2027-01").assignments], [(tea, "cleo")])
+        self.app.redo(M, {})
+        self.assertEqual((self.names(new_year, "2027-01"), self.app.month("2027-01").assignments), ([], []))
+
+    def test_an_event_over_two_months_as_the_destination(self):
+        new_year = self.event("New Year retreat", "2026-12-30", "2027-01-02")
+        result = self.app.copy_tasks(M, {"from": "usual", "to": new_year, "ids": ["breakfast"]})
+        self.assertEqual(self.label(), "Task copied to New Year retreat: Breakfast")
+        self.assertEqual(result["copy"]["notes"],
+                         ["New Year retreat also runs in January 2027: the usual tasks there are not changed."])
+        self.assertEqual(self.names(new_year, "2027-01"), ["Breakfast"])
+        self.app.undo(M, {})
+        self.assertEqual(self.names(new_year, "2027-01"), [])
+        self.app.redo(M, {})
+        self.assertEqual(self.names(new_year, "2027-01"), ["Breakfast"])
+
+    def test_from_an_event_over_two_months_to_another(self):
+        new_year = self.event("New Year retreat", "2026-12-30", "2027-01-02")
+        winter = self.event("Winter camp", "2026-12-31", "2027-01-03")
+        tea = self.add_task(new_year, "Tea")
+        january = self.app.month("2027-01")
+        january.assignments.append(Assignment(tea, "2027-01-01", 0, person_id="ana"))
+        self.store.save_month(january)
+        result = self.app.copy_tasks(M, {"from": new_year, "to": winter, "ids": [tea], "move": True})
+        self.assertEqual(result["copy"]["notes"],  # no usual task involved; January's placement goes with the task
+                         ["New Year retreat also runs in January 2027: whoever was placed on them there is taken off too."])
+        self.assertEqual((self.names(new_year, "2027-01"), self.names(winter, "2027-01")), ([], ["Tea"]))
+        self.assertEqual(self.app.month("2027-01").assignments, [])
+        self.app.undo(M, {})
+        self.assertEqual((self.names(new_year, "2027-01"), self.names(winter, "2027-01")), (["Tea"], []))
+        self.assertEqual([a.task_id for a in self.app.month("2027-01").assignments], [tea])
+        self.assertEqual(self.store.load_month("2027-01").to_dict(), self.app.month("2027-01").to_dict())
+        self.assertEqual(len(self.app.history.stacks("2027-01")[0]), 0)  # never a step of January
+
+    def test_the_typical_month_is_saved_at_once_or_put_back(self):
+        self.app.save_event_type({"type": {"name": "Retreat"}})
+        retreat = self.app.catalog.event_types[0]
+        result = self.app.copy_setup_tasks({"from": "usual", "to": retreat.id, "ids": ["lunch"], "move": True})
+        self.assertEqual(result["copy"]["text"], "Task moved to the “Retreat” type: Lunch cook")
+        self.assertIn("catalog", result)  # what the set-up screens show
+        saved = self.store.load_catalog()
+        self.assertEqual([t.name for t in saved.event_types[0].tasks], ["Lunch cook"])
+        self.assertTrue(next(t for t in saved.tasks if t.id == "lunch").archived)
+        before = self.app.catalog.to_dict()
+
+        def broken(_catalog):
+            raise OSError("disk full")
+        saving, self.store.save_catalog = self.store.save_catalog, broken
+        with self.assertRaises(OSError):
+            self.app.copy_setup_tasks({"from": "usual", "to": retreat.id, "ids": ["supper"], "move": True})
+        self.assertEqual(self.app.catalog.to_dict(), before)
+        # Its name is there already: nothing to save, and it says why.
+        self.store.save_catalog = lambda _catalog: self.fail("nothing to save")
+        with self.assertRaises(ApiError) as caught:
+            self.app.catalog.event_types[0].tasks[0].name = "Breakfast"  # as it is now (put back above)
+            self.app.copy_setup_tasks({"from": "usual", "to": retreat.id, "ids": ["breakfast"]})
+        self.assertEqual(caught.exception.status, HTTPStatus.BAD_REQUEST)
+        self.assertEqual(str(caught.exception), "Nothing copied: Breakfast: The “Retreat” type already has a task with this name.")
+        self.store.save_catalog = saving
 
 
 if __name__ == "__main__":

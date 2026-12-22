@@ -184,8 +184,18 @@ class TwoPrograms(unittest.TestCase):
                      "/api/months/2026-12/redo", "/api/months/2026-12/history/go",
                      "/api/data/import/apply", "/api/months/create", "/api/months/2026-12/mail/send",
                      "/api/months/2026-12/mail/one", "/api/people/emails/save",
-                     "/api/months/2026-12/events/needs/save", "/api/event-types/needs/save"):
+                     "/api/months/2026-12/events/needs/save", "/api/event-types/needs/save",
+                     "/api/tasks/copy", "/api/months/2026-12/tasks/copy"):
             self.assertIsNone(PEN_FREE.fullmatch(path), path)
+
+    def test_copying_tasks_needs_the_pen_and_looking_does_not(self):
+        self.rounds()
+        self.call("a", "POST", "/api/people/save", {"person": {"id": "ana", "first_name": "Ana", "last_name": "Berg", "note": "x"}})
+        self.rounds()  # the office holds the pen
+        self.assertEqual(self.call("b", "GET", "/api/tasks/copy-choices?scope=2026-12")[0], 200)
+        for path in ("/api/tasks/copy", "/api/months/2026-12/tasks/copy"):
+            status, answer = self.call("b", "POST", path, {"from": "usual", "to": "usual", "ids": ["lunch"]})
+            self.assertEqual((status, answer["kind"]), (423, "held"), path)
 
     def test_choosing_between_versions_needs_the_pen(self):
         self.rounds()
