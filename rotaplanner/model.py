@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import date, timedelta
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 PERIODS = ("morning", "afternoon", "evening")
 ANYTIME = "anytime"
@@ -394,6 +394,9 @@ class Person(Record):
     """One-way fingerprint of their e-mail address (``emails.py``), to recognise their
     replies to the availability form; set with ``email``, or alone for an address
     known so far only by its fingerprint."""
+    removed_on: str = ""
+    """The day (ISO) they were found removed from the list (``archived``), "" while on it:
+    the retention period leaves them some time to be put back (``retention.orphans``)."""
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]):
@@ -496,6 +499,9 @@ class Settings(Record):
     message_closing: str = "Thank you!"
     message_subject: str = "Your shifts for {month}"
     """Subject of the e-mail sent with each schedule; {month} is the month's name."""
+    keep_past_months: Optional[int] = 14
+    """How many months a month's rota is kept once it has ended (the retention period
+    of the data protection assessment, ``retention.py``); ``None``: kept for ever."""
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]):

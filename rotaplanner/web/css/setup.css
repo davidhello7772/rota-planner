@@ -683,6 +683,10 @@ a.tile:hover { border-color: var(--line-strong); }
 .setup-window .form-section { margin-top: var(--space-2); }
 .steps-list .path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 .settings-feature:last-child .status-main { padding-bottom: 0; }
+/* How long past months are kept: a plain form at the bottom of Your data. */
+.keep-part { display: flex; flex-direction: column; gap: var(--space-3); }
+.keep-line { display: flex; align-items: center; gap: var(--space-2); }
+.keep-line .input.num { width: 5.5rem; }
 @media (max-width: 760px) { .message-layout { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .settings-card .form-grid { grid-template-columns: 1fr; } }
 

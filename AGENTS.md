@@ -124,6 +124,7 @@ rotaplanner/
   availability.py   reading the form's replies (e-mail fingerprint, then name); comments and their deletion
   emails.py         e-mail addresses as one-way fingerprints only
   erasure.py        deleting someone for good: records and stored documents ("Former resident")
+  retention.py      how long past months are kept: which months expired, which removed people no month needs
   sync.py           several computers: one sealed file each, version vectors, the courier, the pen
   places.py         where the computers meet: a shared folder, a WebDAV server or Google Drive (list, read, write, delete)
   appscript.py      the coordinator's own Google scripts (Drive, e-mail): signed calls; scripts/ holds what they paste
@@ -318,6 +319,24 @@ cost a bug report.
   list who comes back (an import, a version kept by a choice elsewhere) is
   deleted again (`App._erase_again`). A new place that keeps a person's id
   or name must be added to both functions of `erasure.py`.
+  **A month past the retention period goes the same way**
+  (`Settings.keep_past_months`, `retention.py`, `App.apply_retention`): its
+  file and backups (`Store.delete_month`), its folder in the exports folder,
+  its entry in each `before-*.zip` (`transfer.forget_months`, through
+  `Store.rewrite_safety_copies(drop=…)`), its undo history and its cached
+  suggestions; then the people removed from the list 30 days ago or more
+  (`Person.removed_on`) whom no month kept and no regular needs (`retention.orphans`) go through `App.erase`, only on a
+  computer that may edit (else it takes that computer's list). It runs at
+  start, after an import, after Settings are taken from another computer,
+  when the period is saved (a shorter one answers 409 with `confirm` until
+  the body's `confirmed` repeats the warning shown), and on the first request of a new day
+  (`App.daily`, called by `server._api`); a page opening is told once
+  (`bootstrap(notice=True)`). Each computer applies the rule itself: sync
+  never sends, lists, offers or takes a month older than this computer's
+  period (`sync._too_old`, in `Sync._local` and `Sync._units`), so an old
+  month is not brought back by a computer that has not applied it yet. A
+  new place that keeps a month's data must be added to `apply_retention`. Nothing goes while
+  the newest month is long past (`retention.up_to_date`: a wrong clock).
 - **Print pages take the token in the address** (`/print/<month>/<kind>?t=…`)
   because a new tab cannot send a header. API routes take it in the
   `X-Rota-Token` header only.

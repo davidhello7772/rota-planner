@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, Iterable, List, Optional, Union
 
-from . import demand, emails
+from . import demand, emails, retention
 from .model import (
     ANYTIME,
     DEFAULT_HEADCOUNT,
@@ -815,6 +815,11 @@ def message_subject(text: Any) -> str:
 
 def save_settings(settings: Settings, data: Json) -> Settings:
     refuse_older_page(data, "default_target_hours", "default_target_hours_per_week")
+    # How long past months are kept: empty keeps everything; never under 2 (the month
+    # before the current one must stay: the rules look into it).
+    keep = whole(data, "keep_past_months", retention.LEAST, retention.MOST, "Past months kept")
+    if "keep_past_months" in data:
+        settings.keep_past_months = keep
     if "centre_name" in data:  # each part of Settings saves only its own fields
         settings.centre_name = _text(data, "centre_name")
     target = number(data, "default_target_hours_per_week", 0, 80, "Usual target hours a week")

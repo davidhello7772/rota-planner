@@ -20,7 +20,7 @@ import time
 import zipfile
 from datetime import date
 from pathlib import Path
-from typing import Any, Dict, Iterable, List
+from typing import Any, Callable, Dict, Iterable, List
 
 from . import demand, editing, erasure, view
 from .availability import scrub_comments
@@ -83,6 +83,27 @@ def scrub_people(store: Store, ids: Iterable[str], names: Iterable[str], kept: I
         if name in TOP_LEVEL or MONTH_NAME.match(name):
             rewritten += store.scrub_backups(stem, lambda document, name=name: scrub(name, document))
     return rewritten + store.rewrite_safety_copies(scrub)
+
+
+def forget_months(store: Store, gone: Callable[[str], bool]) -> int:
+    """Months deleted for good (``retention.py``; ``gone(month_id)`` says which): take
+    them out of the safety copies, and out of the list of months each copy's manifest
+    gives. Returns how many copies were rewritten."""
+    def drop(name: str) -> bool:
+        match = MONTH_NAME.match(name)
+        return bool(match) and gone(match.group(1))
+
+    def scrub(name: str, document: Json) -> bool:
+        listed = document.get("months") if name == MANIFEST else None
+        if not isinstance(listed, list):
+            return False
+        kept = [m for m in listed if not (isinstance(m, str) and gone(m))]
+        if len(kept) == len(listed):
+            return False
+        document["months"] = kept
+        return True
+
+    return store.rewrite_safety_copies(scrub, drop=drop)
 
 
 def months_in(documents: Dict[str, Json]) -> List[str]:

@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 from . import emails
 from .model import SCHEMA_VERSION, Catalog, ConfigTemplate, Month, Person, Settings
 
-MONTH_ID = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+MONTH_ID = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])\Z")
 PEOPLE_FILE = "people.json"
 BACKUPS_KEPT_PER_FILE = 30
 BACKUP_MIN_INTERVAL_SECONDS = 10 * 60
@@ -128,6 +128,15 @@ def _erased_older_programs_would_drop(document: Dict[str, Any]) -> Dict[str, Any
     return document
 
 
+def _retention_older_programs_would_drop(document: Dict[str, Any]) -> Dict[str, Any]:
+    """Format 9 → 10: nothing to transform. ``settings.json`` now says how long past
+    months are kept (``keep_past_months``; absent: 14), and ``people.json`` the day
+    someone was removed from the list (``removed_on``): an older program would
+    silently drop them when saving, so with a higher number it refuses the newer
+    files instead."""
+    return document
+
+
 MIGRATIONS: Dict[int, Migration] = {
     1: _tasks_get_periods,
     2: _events_decide_main_rota,
@@ -137,6 +146,7 @@ MIGRATIONS: Dict[int, Migration] = {
     6: _event_numbers_older_programs_would_drop,
     7: _email_older_programs_would_drop,
     8: _erased_older_programs_would_drop,
+    9: _retention_older_programs_would_drop,
 }
 """Upgrade steps, keyed by the version they upgrade *from*.
 
@@ -336,10 +346,13 @@ class Store:
         return (self.scrub_backups("people", lambda document: emails.scrub(document, gone, prints))
                 + self.rewrite_safety_copies(lambda name, document: name == PEOPLE_FILE and emails.scrub(document, gone, prints)))
 
-    def rewrite_safety_copies(self, scrub: Callable[[str, Dict[str, Any]], bool]) -> int:
+    def rewrite_safety_copies(self, scrub: Callable[[str, Dict[str, Any]], bool],
+                              drop: Callable[[str], bool] = lambda name: False) -> int:
         """Apply ``scrub(name, document)`` to each JSON document of the copies kept before
         an import, a sync or an update (``backups/before-*.zip``), rewriting the copies it
-        changed. Returns how many were rewritten."""
+        changed; the documents ``drop(name)`` names are taken out of them (a month
+        deleted, ``App.apply_retention``), the rest of each copy kept as it was.
+        Returns how many were rewritten."""
         rewritten = 0
         for path in sorted(self.backups_dir.glob("before-*.zip")):  # before-import-…, before-sync-…
             try:
@@ -347,7 +360,10 @@ class Store:
                     contents = {name: archive.read(name) for name in archive.namelist()}
             except (OSError, zipfile.BadZipFile):
                 continue
-            changed = False
+            gone = [name for name in contents if drop(name)]
+            for name in gone:
+                del contents[name]
+            changed = bool(gone)
             for name, raw in contents.items():
                 if not name.endswith(".json"):
                     continue
@@ -366,6 +382,14 @@ class Store:
                 temporary.replace(path)
                 rewritten += 1
         return rewritten
+
+    def delete_month(self, month_id: str) -> None:
+        """Delete a month for good: its file and its backups (``App.apply_retention``;
+        the safety copies are the caller's, through ``rewrite_safety_copies``)."""
+        path = self._month_path(month_id)  # a YYYY-MM id only: never a path elsewhere
+        path.unlink(missing_ok=True)
+        for backup in sorted(self.backups_dir.glob(f"{month_id}.*.json")):
+            backup.unlink(missing_ok=True)
 
     def backed_up_months(self) -> List[str]:
         """Ids of every month that has a backup, whether the month still exists or not."""

@@ -144,6 +144,19 @@ folder.
   their shifts of days already past stay, shown as "Former resident", and
   their shifts still to come become open. It cannot be undone, and it cannot reach
   printouts, exported files, e-mails sent or backup copies saved elsewhere.
+  Someone removed from the list at least 30 days ago who is on none of the
+  rotas kept (see *Keep past months for* below) is deleted for good by itself.
+- **Keep past months for** (*Settings › Your data*): how long a month's rota
+  is kept once the month is over, the retention period the centre's data
+  protection assessment promises: 14 months unless you change it (last year's
+  rota for the same month is still there), empty to keep everything, at least
+  2. Each month the rotas that ended longer ago are deleted for good: the
+  rota, its earlier copies in `backups`, its files in the exports folder and
+  its part of the safety copies; then the people removed from the list at
+  least 30 days ago who are on none of the rotas kept, and have no regular shift. The other
+  computers do the same once they have the setting, and never send such a
+  month back. A shorter period lists what it would delete and asks first; a
+  message says what was deleted.
 - **Tasks & Areas**: each month has its own tasks. The board follows the month
   at the top of the screen (its button comes first: changes apply to that month
   only); *Typical month & event types* is what new months and new events start
@@ -429,7 +442,9 @@ they are deleted when the month is over, or earlier with *Delete all*.
 Someone can be deleted for good (People › *Removed from the list* › *Delete
 for good…*): their past shifts then show "Former resident", and their
 shifts still to come become open. Putting back an older backup copy never
-brings them back.
+brings them back. Past months are kept for 14 months after they end (*Settings
+› Your data › Keep past months for*), then deleted for good, everywhere Rota
+Planner keeps them.
 *Settings › Backup copy › Save a copy…* puts everything in one file (carry it
 on a USB stick rather than by e-mail); *Restore…*, or *Restore a backup copy*
 on the first screen of a new computer, brings it back.

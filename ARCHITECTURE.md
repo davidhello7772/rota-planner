@@ -15,6 +15,7 @@ month_setup.py    new month from the previous one; events, closures, notes; hour
 availability.py   reading the availability form's replies, matching by e-mail fingerprint then name
 emails.py         e-mail addresses: kept with the people, recognised by a one-way fingerprint
 erasure.py        deleting someone for good, in the records and in stored documents
+retention.py      how long past months are kept: the months expired, the removed people no month needs
 sync.py           several computers kept in step through a meeting place (one sealed file each), the pen
 places.py         the meeting place: a shared folder, a WebDAV server or Google Drive (through a script)
 appscript.py      the coordinator's own Google script: signed calls, the one redirection followed; scripts/ holds what they paste
@@ -171,6 +172,12 @@ Format 9 lets `people.json` list the ids of the people deleted for good
 program refuses the newer files instead of dropping the list, which would let
 someone deleted come back.
 
+Format 10 lets `settings.json` say how long past months are kept
+(`keep_past_months`: 14 when absent, `null` for ever), and `people.json`
+the day someone was removed from the list (`removed_on`). Its step changes
+nothing but the number, so that an older program refuses the newer files
+instead of dropping them.
+
 ## Security and privacy
 
 Rota Planner answers this computer only. The server listens on 127.0.0.1,
@@ -241,6 +248,32 @@ kept by a choice on a computer that had not seen the deletion,
 `App._after_taking`), they are deleted again at once and the list names
 them again. Printouts, exported files, e-mails sent and copies saved
 elsewhere are out of reach, and the confirmation says so.
+
+Past months are kept for the retention period the centre's data protection
+assessment promises (`Settings.keep_past_months`, Settings › Your data: 14
+months by default, 2 to 120, empty for ever). A month is deleted once it
+ended more than that many months ago (with 14, October 2025 goes on
+1 January 2027; `retention.expired`): its file and backups, its folder of
+exported files, its entry in the safety copies (taken out of each zip, the
+rest kept) and its undo history (`App.apply_retention`). Then the people
+removed from the list at least 30 days ago (`Person.removed_on`, so that a
+mistake can be put right) who appear in no month kept (no place, reply or
+e-mail) and have no regular place are deleted for good through `App.erase`
+(`retention.orphans`): the data decides, so two computers reach the same
+list, and only a computer that may edit does it, the others taking its list.
+The rule runs at start, after an import or when Settings are taken from
+another computer, when the period is saved (a shorter one lists what it
+deletes and asks first) and on the first request of each day
+(`App.daily`). Every computer applies it itself; sync leaves out every month
+older than this computer's period (`Sync._local`, `Sync._units`), so a
+computer that has not applied it yet never brings one back. Nothing is deleted
+while the newest month saved is more than two months past
+(`retention.up_to_date`): the clock is wrong, or an old copy was just brought
+back. A period that is not a whole number from 2 to 120 keeps everything. A
+problem while deleting never stops the program: it is said on screen and tried
+again the next day. While two computers have different periods (Settings both
+changed, not chosen yet), the one that keeps longer shows the other as not up
+to date for the months it no longer takes, until Settings are chosen.
 
 ## E-mailing schedules (`mail.py`, optional)
 

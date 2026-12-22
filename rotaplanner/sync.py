@@ -80,9 +80,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import appscript, places, transfer
+from . import appscript, places, retention, transfer
 from .availability import scrub_comments
-from .model import SCHEMA_VERSION, Person
+from .model import SCHEMA_VERSION, Person, Settings
 from .store import Store, StoreError, erased_in, migrate, write_private_json
 
 Json = Dict[str, Any]
@@ -322,6 +322,24 @@ def _sort_key(unit: str) -> Tuple[int, str]:
 def _month_over(unit: str, today: date) -> bool:
     match = transfer.MONTH_NAME.match(unit)
     return bool(match) and match.group(1) < f"{today.year:04d}-{today.month:02d}"
+
+
+def _too_old(documents: Dict[str, Json], today: date) -> Callable[[str], bool]:
+    """Which units are months older than this computer's retention period
+    (``retention.py``): deleted here, so never sent, listed, offered or taken. A
+    computer without settings yet (joining) has no period: it takes them first."""
+    settings = documents.get("settings.json")
+    try:
+        keep = Settings.from_dict(settings).keep_past_months if isinstance(settings, dict) else None
+    except Exception:  # noqa: BLE001 — settings that cannot be read keep everything
+        keep = None
+    if not retention.up_to_date(transfer.months_in(documents), today):
+        keep = None  # nothing is deleted then: see ``retention.py``
+
+    def old(unit: str) -> bool:
+        match = transfer.MONTH_NAME.match(unit)
+        return bool(match) and bool(retention.expired([match.group(1)], today, keep))
+    return old
 
 
 def _person_as_read(person: Json) -> Json:
@@ -867,8 +885,11 @@ class Sync:
         return document
 
     def _local(self) -> Dict[str, Json]:
-        """This computer's documents, as they would be sent."""
-        return {unit: self._as_sent(unit, document) for unit, document in transfer._documents(self.store).items()}
+        """This computer's documents, as they would be sent: never a month older than
+        the retention period (deleted here, ``App.apply_retention``, if not yet)."""
+        documents = transfer._documents(self.store)
+        old = _too_old(documents, self.today())
+        return {unit: self._as_sent(unit, document) for unit, document in documents.items() if not old(unit)}
 
     def _refresh(self) -> Tuple[Dict[str, Json], Dict[str, str]]:
         """Documents, their hashes; counts a new version for each that changed since last seen."""
@@ -1319,6 +1340,10 @@ class Sync:
         units = set(documents)
         for other in healthy:
             units |= set(other["units"])
+        # A month older than this computer's retention period is deleted here: one that another
+        # computer still has (it has not applied the rule yet) is never offered back.
+        old = _too_old(documents, self.today())
+        units = {unit for unit in units if not old(unit)}
         for unit in sorted(units, key=_sort_key):
             mine = (self.state["versions"].get(unit, {}), hashes[unit]) if unit in documents else None
             theirs = {o["id"]: (o["units"][unit]["v"], o["units"][unit]["hash"]) for o in healthy if unit in o["units"]}

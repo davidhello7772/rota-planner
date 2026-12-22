@@ -181,7 +181,7 @@ def build_routes(app: App) -> List[Route]:
           for path, name in MONTH_ACTIONS.items()],
         *[("POST", f"/api/{path}", (lambda method: lambda q, b: method(b))(getattr(app, name)))
           for path, name in SETUP_ACTIONS.items()],
-        ("GET", r"/api/bootstrap", lambda q, b: app.bootstrap()),
+        ("GET", r"/api/bootstrap", lambda q, b: app.bootstrap(notice=True)),
         ("GET", r"/api/sync/status", unlocked(lambda q, b: app.sync_status())),
         # A newer version: looking asks the program's repository, installing takes the lock itself.
         ("GET", r"/api/update", unlocked(lambda q, b: app.update_info())),
@@ -286,6 +286,7 @@ def make_handler(app: App, token: str, port: int) -> type:
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "Missing or wrong session token."})
                 return
             try:
+                app.daily()  # the first request of a new day applies the rules that depend on the date
                 body = self._read_body() if verb == "POST" else {}
                 params = {key: values[-1] for key, values in parse_qs(query).items()}
                 for route_verb, pattern, handler in routes:

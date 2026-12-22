@@ -517,7 +517,7 @@ class OlderFilesTest(unittest.TestCase):
 
         from rotaplanner.model import SCHEMA_VERSION, Person
         from rotaplanner.store import Store, StoreError, migrate
-        self.assertEqual(SCHEMA_VERSION, 9)
+        self.assertEqual(SCHEMA_VERSION, 10)
         document = {"schema_version": 4, "people": [{"id": "ana", "name": "Ana B.", "max_tasks_per_day": 1}]}
         migrated = migrate(json.loads(json.dumps(document)))
         self.assertEqual(migrated, dict(document, schema_version=SCHEMA_VERSION))  # nothing else changes
@@ -685,6 +685,35 @@ class OlderFilesTest(unittest.TestCase):
         # What a program still at format 8 does with it: refuse, rather than drop the list when saving.
         original = store_module.SCHEMA_VERSION
         store_module.SCHEMA_VERSION = 8
+        try:
+            with self.assertRaises(StoreError):
+                migrate(dict(saved))
+        finally:
+            store_module.SCHEMA_VERSION = original
+
+    def test_format_9_settings_keep_14_months_and_older_programs_refuse_format_10(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        import rotaplanner.store as store_module
+        from rotaplanner.model import SCHEMA_VERSION, Settings
+        from rotaplanner.store import Store, StoreError, migrate
+        document = {"schema_version": 9, "centre_name": "Demo centre"}
+        migrated = migrate(json.loads(json.dumps(document)))
+        self.assertEqual(migrated, dict(document, schema_version=SCHEMA_VERSION))  # nothing else changes
+        self.assertEqual(Settings.from_dict(migrated).keep_past_months, 14)  # the period promised by default
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp))
+            store.save_settings(Settings(keep_past_months=None))  # empty: kept for ever, never read as 14
+            saved = json.loads((Path(tmp) / "settings.json").read_text())
+            self.assertEqual((saved["schema_version"], saved["keep_past_months"]), (SCHEMA_VERSION, None))
+            self.assertIsNone(store.load_settings().keep_past_months)
+            store.save_settings(Settings(keep_past_months=24))
+            self.assertEqual(Store(Path(tmp)).load_settings().keep_past_months, 24)
+        # What a program still at format 9 does with it: refuse, rather than drop the period when saving.
+        original = store_module.SCHEMA_VERSION
+        store_module.SCHEMA_VERSION = 9
         try:
             with self.assertRaises(StoreError):
                 migrate(dict(saved))

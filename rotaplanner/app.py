@@ -11,15 +11,20 @@ import binascii
 import calendar
 import copy
 import re
+import shutil
 import threading
 import time
+import traceback
 from collections import defaultdict
 from datetime import date
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Tuple, Union
 
-from . import availability, demand, editing, emails, erasure, mail, month_setup, months, people_import, report, solver, transfer, view
+from . import (
+    availability, demand, editing, emails, erasure, mail, month_setup, months, people_import, report, retention, solver,
+    transfer, view,
+)
 from .exporters import documents, pdf, personal, sheet, versions, xlsx_rota
 from .history import AUTO, VERSION, History, Step, unpack
 from .model import (
@@ -74,19 +79,27 @@ class App:
         self.sync.on_incoming = self.sync_auto
         self.updates = Updates(Path(__file__).resolve().parent.parent, store)  # is there a newer version?
         self.mail = mail.Mail(store.root)  # optional: off until an account is set up in Settings
-        self.forget_old_comments(today or date.today())
+        self._notice = ""  # what was deleted by the retention period, said once to the next page that opens
+        self._day = today or date.today()  # the day the rules that depend on the date were last applied
+        self.forget_old_comments(self._day)
+        self._tell(self._retain(self._day))
 
     # -- reading -----------------------------------------------------------
 
-    def bootstrap(self) -> Json:
+    def bootstrap(self, notice: bool = False) -> Json:
+        """What every screen needs first. ``notice``: a page opening, which is told
+        (once) what the retention period deleted since the last one opened."""
         ids = self.store.list_months()
-        return {
+        result = {
             "centre": self.settings.centre_name,
             "months": [{"id": i, "title": self.month(i).title()} for i in ids],
             "current": month_in_preparation(ids, date.today()),
             # Nothing yet on this computer: the first screen offers where to begin.
             "empty": self.store.is_empty() and not ids and not self.people,
         }
+        if notice and self._notice:
+            result["notice"], self._notice = self._notice, ""
+        return result
 
     def month(self, month_id: str) -> Month:
         if month_id not in self._months:
@@ -933,6 +946,95 @@ class App:
         transfer.scrub_safety_copies(self.store)
         return done
 
+    # -- how long past months are kept (retention.py) --------------------------
+
+    def retention_plan(self, keep: Any, today: date) -> Tuple[List[str], List[str]]:
+        """What the retention period ``keep`` deletes on ``today``, without changing
+        anything: (the months saved that ended too long ago, the ids of the people
+        removed from the list whom none of the other months needs)."""
+        if retention.period(keep) is None:
+            return [], []  # kept for ever
+        existing = self.store.list_months()
+        if not retention.up_to_date(existing, today):
+            return [], []  # a wrong clock, or an old copy brought back: nothing goes
+        months = retention.expired(existing, today, keep)
+        kept = [self.month(m) for m in existing if m not in months]
+        return months, retention.orphans(self.people, self.catalog, kept, today)
+
+    def apply_retention(self, today: date) -> Json:
+        """Delete what the retention period of Settings no longer keeps: each month that
+        ended too long ago, everywhere this computer keeps it (its file, its backups,
+        its folder of exported files, its place in the safety copies, its undo history),
+        then the people removed from the list on none of the months kept (``erase``).
+        It cannot be undone, on purpose. Returns {"months", "people", "note"}.
+
+        The other computers apply the same rule themselves (Settings travel), and sync
+        never offers a month older than this computer's rule (``Sync._local``,
+        ``Sync._units``). The people are left to the computer that may edit: they are
+        then taken from it, rather than deleted here too and both lists to choose from."""
+        keep = self.settings.keep_past_months
+        if retention.period(keep) is None or not retention.up_to_date(self.store.list_months(), today):
+            return {"months": [], "people": 0, "note": ""}
+        months, people = self.retention_plan(keep, today)
+        exports = self.exports_folder()
+        # Also what remains of a month already gone (removed by an import): its backups, its exports.
+        leftovers = set(self.store.backed_up_months())
+        if exports.is_dir():
+            leftovers |= {p.name for p in exports.iterdir() if retention.MONTH_ID.match(p.name)}
+        for month_id in sorted(set(months) | set(retention.expired(leftovers, today, keep))):
+            self.store.delete_month(month_id)
+            self.history.drop(month_id)
+            for kept in (self._months, self._proposals, self._suggested):
+                kept.pop(month_id, None)
+            folder = self.exports_folder(month_id)
+            try:
+                if folder.is_symlink() or folder.is_file():
+                    folder.unlink()
+                elif folder.is_dir():
+                    shutil.rmtree(folder, ignore_errors=True)
+            except OSError:
+                pass  # a file open in another program: what stays is a leftover, deleted the next day
+        transfer.forget_months(self.store, lambda month_id: bool(retention.expired([month_id], today, keep)))
+        if people and self.sync.pen()["read_only"]:
+            people = []  # another computer edits: it deletes them, and this one takes its list
+        if people:
+            self.erase(people, today)  # sends the change itself
+        elif months:
+            self._publish()  # the meeting place's copy loses them too, at once
+        return {"months": months, "people": len(people), "note": retention.note(months, len(people), keep)}
+
+    def _retain(self, today: date) -> Json:
+        """``apply_retention`` where a problem (a full disk, a locked file) must not stop the
+        program from starting, nor hide that an import or a setting was saved."""
+        try:
+            return self.apply_retention(today)
+        except Exception:  # noqa: BLE001 — tried again the next day or at the next start
+            traceback.print_exc()
+            return {"months": [], "people": 0, "note": "The rotas older than the time chosen could not all be deleted. "
+                                                       "Rota Planner tries again tomorrow, or when it next starts."}
+
+    def _tell(self, done: Json) -> None:
+        """What the retention period deleted without being asked: said to the next page that opens."""
+        if done["note"]:
+            self._notice = f"{self._notice} {done['note']}".strip()
+
+    def daily(self, today: Optional[date] = None) -> None:
+        """Called before every request: on the first of a new day, apply the rules that
+        depend on the date (comments of a month that is over, the retention period).
+        Costs nothing the rest of the day."""
+        today = today or date.today()
+        if self._day == today:
+            return
+        with self.lock:
+            if self._day == today:
+                return
+            self._day = today
+            try:
+                self.forget_old_comments(today)
+            except Exception:  # noqa: BLE001 — never stops the request; tried again tomorrow or at the next start
+                traceback.print_exc()
+            self._tell(self._retain(today))
+
     def availability_comment(self, month_id: str, body: Json) -> Json:
         done = bool(body.get("done"))
         # No name: a step about a comment says nothing about whose it is.
@@ -1221,6 +1323,7 @@ class App:
 
     def _save_setup(self, people: bool = False, catalog: bool = False, settings: bool = False) -> Json:
         if people:
+            retention.mark_removed(self.people, date.today())
             self.store.save_people(self.people)
         if catalog:
             self.store.save_catalog(self.catalog)
@@ -1311,8 +1414,22 @@ class App:
         return self._save_setup(catalog=True)
 
     def save_settings(self, body: Json) -> Json:
-        editing.save_settings(self.settings, body.get("settings") or {})
-        return self._save_setup(settings=True)
+        data = body.get("settings") or {}
+        if "keep_past_months" not in data:
+            editing.save_settings(self.settings, data)
+            return self._save_setup(settings=True)
+        # How long past months are kept: what a shorter period deletes at once is asked first.
+        trial = copy.deepcopy(self.settings)
+        editing.save_settings(trial, data)  # checks the values before anything changes
+        months, people = self.retention_plan(trial.keep_past_months, date.today())
+        warning = retention.warning(months, len(people)) if months or people else ""
+        if warning and body.get("confirmed") != warning:  # yes to exactly this, not to more
+            raise ApiError(HTTPStatus.CONFLICT, warning, confirm=True,
+                           months=[retention.title(m) for m in months], people=len(people))
+        editing.save_settings(self.settings, data)
+        self.store.save_settings(self.settings)
+        done = self._retain(date.today())
+        return {**self.setup(), "retention": done["note"]}
 
     def message_preview(self, body: Json) -> Json:
         """What a schedule message looks like with these words (nothing is saved)."""
@@ -1868,7 +1985,8 @@ class App:
         self._months, self._proposals, self._suggested = {}, {}, {}
         self.history.drop()
         self._erase_again(erased)  # a copy made before someone was deleted for good never brings them back
-        self.forget_old_comments(date.today())  # same rule as when the program starts
+        self.forget_old_comments(date.today())  # same rules as when the program starts
+        self._tell(self._retain(date.today()))  # said by the page, which opens again
         return {"safety": safety, "bootstrap": self.bootstrap()}
 
     # -- the other computers (sync.py) ------------------------------------------
@@ -1910,6 +2028,8 @@ class App:
             self._proposals, self._suggested = {}, {}  # suggestions were made for other people or tasks
         if result.get("erased_again"):  # a version chosen elsewhere still had someone deleted for good
             self._erase_again(result["erased_again"])
+        if "settings.json" in result["replaced"]:  # the retention period may have changed elsewhere
+            self._tell(self._retain(self.sync.today()))
 
     def sync_auto(self) -> None:
         """Take what needs no choice (called by the courier when the others' files changed)."""

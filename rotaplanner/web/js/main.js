@@ -211,6 +211,7 @@ async function refreshData() {
   try {
     const boot = await api.get('/api/bootstrap');
     state.boot = boot;
+    if (boot.notice) toast(boot.notice);  // what the retention period deleted (Settings › Your data)
     const monthId = boot.months.some((m) => m.id === state.month?.id) ? state.month.id : boot.current;
     const month = monthId ? await api.get(monthPath(monthId)) : null;
     screen = null;  // the screens load what they show afresh
@@ -316,6 +317,7 @@ async function start() {
   state.route = routeFromHash();
   try {
     state.boot = await api.get('/api/bootstrap');
+    if (state.boot.notice) toast(state.boot.notice);  // what the retention period deleted (Settings › Your data)
     loadMailInfo();  // is e-mail set up? The Build panel and the S window offer "E-mail…" then
     mountSync(document.getElementById('sync-pill'), document.getElementById('sync-banner'));
     announceUpdate();

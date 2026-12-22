@@ -172,7 +172,10 @@ export function editPerson(person) {
       h('h3', { class: 'form-section' }, 'Note'),
       h('p', { class: 'field-hint' }, 'Practical notes only. Nothing about health or other private matters: everyone who uses Rota Planner can read it.'),
       note,
-      person ? archived : null,
+      person ? h('div', { class: 'field' }, archived, h('p', { class: 'field-hint' },
+        setup.settings.keep_past_months == null
+          ? 'Their card is kept, and their past shifts.'
+          : `They can be put back for at least 30 days. After that, once they are on none of the rotas kept (the last ${setup.settings.keep_past_months} months, Settings › Your data), they are deleted for good, card and all.`)) : null,
     ],
     actions: [
       // Only someone already removed from the list (as saved) can be deleted for good.

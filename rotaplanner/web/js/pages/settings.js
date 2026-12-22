@@ -3,15 +3,16 @@
 // what is set up once (sending by e-mail, several computers, a backup copy) is
 // one line each, saying whether it is on, and its set-up opens in a window.
 // Four cards: Centre and hours, Schedules by e-mail, Your data, The program.
-import { changes, field, formError, numberInput, textInput, toggle } from '../components.js';
+import { changes, explain, field, formError, numberInput, openDialog, textInput, toggle } from '../components.js';
 import { fill, h } from '../dom.js';
 import { mailLine } from '../mailer.js';
 import { syncLine } from '../syncsetup.js';
 import { backupLine } from '../backup.js';
 import { updateLine } from '../updates.js';
-import { api } from '../api.js';
+import { api, ApiError } from '../api.js';
 import { errorText, saveSetup } from '../setup.js';
 import { setSession, state } from '../state.js';
+import { toast } from '../ui.js';
 
 /**
  * Save for one card: it turns into the main button only once something was
@@ -124,13 +125,74 @@ function programCard() {
     h('div', { class: 'settings-feature', id: 'settings-update' }, updateLine()));
 }
 
-function dataCard() {
-  return card('data', 'Your data', 'The rota is kept on this computer. Here is how to have it on other computers too, or to keep a copy.',
-    h('div', { class: 'settings-feature', id: 'settings-sync' }, syncLine()),
-    h('div', { class: 'settings-feature', id: 'settings-backup' }, backupLine()));
+/** Before a shorter period deletes rotas at once: what goes, and that it cannot be undone. Resolves true to go on. */
+function confirmDeletion(payload) {
+  return new Promise((resolve) => {
+    let answer = false;
+    const dialog = openDialog({ changes: true,
+      title: 'Delete past rotas now?',
+      subtitle: 'They are older than the time you chose to keep them.',
+      body: [
+        h('p', {}, payload.error),
+        h('p', {}, 'They go here and, once they have this setting, on the other computers that share the data:'
+          + ' the rota, its earlier copies, its files in the exports folder and the safety copies.'),
+        h('p', { class: 'muted' }, 'Printed rotas, e-mails already sent and backup copies saved elsewhere are out of reach:'
+          + ' delete or destroy those yourself.'),
+      ],
+      actions: [h('span', { class: 'spacer' }),
+        h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+        h('button', { class: 'btn primary danger', type: 'button', onclick: () => { answer = true; dialog.close(); } },
+          'Delete and save')],
+      onClose: () => resolve(answer),
+    });
+  });
 }
 
-/** Bring a part into view when a link elsewhere asked for it (settingsLink: 'message', 'mail', 'sync', 'backup', 'update'). */
+/** How long past months are kept: a plain form, on the card of the data. */
+function keepPart(s) {
+  const keep = numberInput(s.keep_past_months ?? '', { id: 'keep-past-months', min: 2, max: 120, step: 1,
+    inputmode: 'numeric', placeholder: 'All', 'aria-describedby': 'keep-past-months-hint' });
+  const save = async () => {
+    const body = { settings: { keep_past_months: keep.value } };
+    let result;
+    try {
+      result = await saveSetup('settings/save', body);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 409 && error.payload.confirm)) throw error;
+      if (!(await confirmDeletion(error.payload))) throw new ApiError(0, { error: 'Not saved: nothing was deleted.' });
+      result = await saveSetup('settings/save', { ...body, confirmed: error.payload.error });
+    }
+    if (result.retention) {
+      toast(result.retention);
+      window.dispatchEvent(new CustomEvent('rota:data-changed'));  // the list of months is shorter
+    }
+  };
+  return h('div', { class: 'settings-feature keep-part', id: 'settings-keep' },
+    h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: keep.id }, 'Keep past months for'),
+      h('div', { class: 'keep-line' }, keep, h('span', {}, 'months')),
+      h('span', { class: 'field-hint', id: 'keep-past-months-hint' },
+        'Once a month is over, its rota is kept this long, then deleted for good. Empty: kept for ever. At least 2.')),
+    explain('Why is there a limit, and what is deleted?',
+      'This is how long past rotas are kept, as the centre’s data protection assessment promises: no longer than'
+        + ' needed. With 14, last year’s rota for the same month is still there to look back on.',
+      'Each month, the rotas that ended longer ago than that are deleted for good: the rota,'
+        + ' its earlier copies kept as backups, its files in the exports folder, and its part of the copies kept'
+        + ' before an import or a sync. The other computers that share the data do the same.',
+      'Then the people removed from the list at least 30 days ago who are on none of the rotas kept are deleted for good, as with'
+        + ' “Delete for good” in People.',
+      'Printed rotas, e-mails already sent and backup copies saved elsewhere are out of reach.'),
+    saveBar([keep], save));
+}
+
+function dataCard(s) {
+  return card('data', 'Your data', 'The rota is kept on this computer, for as long as you choose. Here is how to have it on other computers too, or to keep a copy.',
+    h('div', { class: 'settings-feature', id: 'settings-sync' }, syncLine()),
+    h('div', { class: 'settings-feature', id: 'settings-backup' }, backupLine()),
+    keepPart(s));
+}
+
+/** Bring a part into view when a link elsewhere asked for it (settingsLink: 'message', 'mail', 'sync', 'backup', 'keep', 'update'). */
 function focusPart(root) {
   const part = state.session.settingsFocus;
   if (!part) return;
@@ -158,7 +220,7 @@ export function mountSettings(container) {
       const message = messageCard(setup.settings);
       fill(root,
         h('header', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Settings'))),
-        hoursCard(setup.settings, () => message.refresh()), message, dataCard(), programCard());
+        hoursCard(setup.settings, () => message.refresh()), message, dataCard(setup.settings), programCard());
     }
     if (shown) focusPart(root);
   }
