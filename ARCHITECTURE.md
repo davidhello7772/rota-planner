@@ -25,6 +25,8 @@ desktop.py        the program on this computer: uninstalling from the window, th
 mail.py           optional: e-mailing each person their schedule with their calendar file
 editing.py        set-up changes: people, skills, areas, tasks, regular week,
                   event types and their tasks, print templates
+taskcopy.py       copying or moving tasks from one place of the board to another: the
+                  usual tasks, an event of the month, an event type (what a copy becomes)
 transfer.py       all the data in one file, to move to another computer, and back
 people_import.py  adding many people from a pasted list, CSV or Excel
 xlsx_read.py      reading .xlsx with the standard library
@@ -61,7 +63,13 @@ day, and every rule uses it.
 Tasks & Areas shows all of this as one board with two sides: the month at the
 top of the window (its usual tasks, then each of its events), and the typical
 month (its usual tasks, then each event type). An event and an event type are
-drawn by the same code, so they look and behave alike.
+drawn by the same code, so they look and behave alike. "Copy or move tasks"
+(`taskcopy.py`, `web/js/copytasks.js`) takes tasks from one of these places
+to another of the same side: a copy into the usual tasks is needed every day,
+one usual task per time; a usual task copied into an event is needed on its
+every day; between events (or types) the task stays as it is, and one whose
+name is already there is left out. Moving archives a usual task and removes
+an event's or a type's.
 
 ## Events
 

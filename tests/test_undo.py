@@ -758,7 +758,8 @@ class CopyOrMoveTasksTest(unittest.TestCase):
         self.store.save_month(january)
         result = self.app.copy_tasks(M, {"from": new_year, "to": "usual", "ids": [tea], "move": True})
         self.assertEqual(result["copy"]["notes"],
-                         ["New Year retreat also runs in January 2027: the usual tasks there are not changed."])
+                         ["New Year retreat also runs in January 2027: whoever was placed on them there is taken "
+                          "off too; the usual tasks there are not changed."])
         self.assertEqual(self.names(new_year, "2027-01"), [])  # the event's copy in January follows
         self.assertEqual(self.app.month("2027-01").assignments, [])
         self.assertFalse(any(t.name == "Tea" for t in self.app.month("2027-01").tasks))  # January's usual tasks: as they were
@@ -788,7 +789,8 @@ class CopyOrMoveTasksTest(unittest.TestCase):
         january.assignments.append(Assignment(tea, "2027-01-01", 0, person_id="ana"))
         self.store.save_month(january)
         result = self.app.copy_tasks(M, {"from": new_year, "to": winter, "ids": [tea], "move": True})
-        self.assertEqual(result["copy"]["notes"], [])  # no usual task involved
+        self.assertEqual(result["copy"]["notes"],  # no usual task involved; January's placement goes with the task
+                         ["New Year retreat also runs in January 2027: whoever was placed on them there is taken off too."])
         self.assertEqual((self.names(new_year, "2027-01"), self.names(winter, "2027-01")), ([], ["Tea"]))
         self.assertEqual(self.app.month("2027-01").assignments, [])
         self.app.undo(M, {})

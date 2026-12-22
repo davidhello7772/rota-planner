@@ -868,14 +868,19 @@ class App:
             raise ApiError(HTTPStatus.BAD_REQUEST, report["text"], copy=report)
         events = [place for place in (source, dest) if place != taskcopy.USUAL]
         result = self._after_linked_changes(month_id, [("events", e) for e in events], since)
-        if taskcopy.USUAL in (source, dest):
-            report["notes"] += self._other_months_note(month_id, events[0])
+        usual = taskcopy.USUAL in (source, dest)
+        moved_out = move and source != taskcopy.USUAL
+        if usual or moved_out:
+            report["notes"] += self._other_months_note(month_id, source if moved_out else events[0], usual, moved_out)
         result["copy"] = report
         return result
 
-    def _other_months_note(self, month_id: str, event_id: str) -> List[str]:
-        """An event that also runs in another month: tasks went to or from this month's
-        usual tasks, those of the other month did not change (a month owns its tasks)."""
+    def _other_months_note(self, month_id: str, event_id: str, usual: bool, moved_out: bool) -> List[str]:
+        """What to say of an event that also runs in another month. ``usual``: tasks went
+        to or from this month's usual tasks, those of the other month did not change (a
+        month owns its tasks). ``moved_out``: tasks were moved out of the event; they
+        leave it in the other month too, with whoever was placed on them there (which
+        this month's count of placements taken off does not include)."""
         event = self._item(month_id, "events", event_id)
         if event is None:
             return []
@@ -885,7 +890,9 @@ class App:
             return []
         titles = [self.month(m).title() for m in others]
         where = titles[0] if len(titles) == 1 else f"{', '.join(titles[:-1])} and {titles[-1]}"
-        return [f"{event.name} also runs in {where}: the usual tasks there are not changed."]
+        said = [words for on, words in ((moved_out, "whoever was placed on them there is taken off too"),
+                                        (usual, "the usual tasks there are not changed")) if on]
+        return [f"{event.name} also runs in {where}: {'; '.join(said)}."]
 
     def copy_setup_tasks(self, body: Json) -> Json:
         """Copy or move tasks of the typical month between its usual tasks and the

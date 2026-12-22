@@ -215,6 +215,7 @@ export function eventSubject(event, context) {
     typeName: event.type_name, followsYes: event.tasks_on_main_rota, oneDay: event.start === event.end,
     eventDays: context.eventDays, subtitle: `For ${event.name}`, marks: true,
     startFrom: { scope: state.month.id, event: event.id },
+    copyFrom: { scope: state.month.id, from: event.id },
     forType: ownType ? { name: ownType.name } : null,
     emptyText: 'No task of its own yet. An event’s own tasks are what it needs on top of the usual ones, only on its days: registration, hot chocolate, car park… The usual tasks carry on as every day.',
     emptyActions: event.tasks.length ? null : addTypeTasks('empty'),

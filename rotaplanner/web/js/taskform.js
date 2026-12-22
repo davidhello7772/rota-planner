@@ -8,6 +8,9 @@
 //                  the event, its times (each with its own number of people), printed
 //                  on the main rota or not; a new one can start from an existing task.
 //
+// An existing task's form offers "Copy or move…": it closes, and the window of
+// copytasks.js opens with that task ticked.
+//
 // Two rotas, two words: the rota to FILL (Build) always has every task; the
 // PRINTED main rota has an event's tasks only if the event says so, and a task
 // can answer differently from the rest of its event. The event's own printout
@@ -16,6 +19,7 @@ import { chipChoice, field, formError, groupedSelect, numberInput, openDrawer, s
 import { fill, h } from './dom.js';
 import { icon } from './icons.js';
 import { api } from './api.js';
+import { openCopyTasks } from './copytasks.js';
 import { hint } from './help.js';
 import { errorText, PERIOD_LABELS, PRIORITY_LABELS, WEEKDAYS } from './setup.js';
 import { skillSelect } from './skills.js';
@@ -38,14 +42,26 @@ const footer = (left, close, submit, isNew) => [...left, h('span', { class: 'spa
   h('button', { class: 'btn', type: 'button', onclick: close }, 'Cancel'),
   h('button', { class: 'btn primary', type: 'button', onclick: submit }, isNew ? 'Add task' : 'Save')];
 
+/**
+ * "Copy or move…": closes the form (what was typed in it is not saved) and opens the
+ * window with this task ticked. `copyFrom`: { scope, from } (copytasks.js); `ids`:
+ * the task's ids (every time of a task in several).
+ */
+const copyButton = (copyFrom, ids, close) => h('button', { class: 'btn ghost', type: 'button',
+  title: 'Copy it or move it elsewhere on the board; changes not saved in this form are dropped', onclick: () => {
+    close();
+    openCopyTasks({ ...copyFrom, ticked: ids });
+  } }, 'Copy or move…');
+
 // ---- A usual task -----------------------------------------------------------------
 
 /**
  * The form of a usual task (`task` null: a new one, in `areaId`). `areas`: those of its
  * configuration (archived ones flagged); `subtitle`: "For December 2026".
  * `save(path, body, message)`: sends a change of the configuration (`saveConfig`), a promise.
+ * `copyFrom`: { scope, from: 'usual' } to offer "Copy or move…" (not for an archived task), or null.
  */
-export function editUsualTask({ task, areaId = null, areas, subtitle, save }) {
+export function editUsualTask({ task, areaId = null, areas, subtitle, save, copyFrom = null }) {
   const t = task || { name: '', area_id: areaId, skill_id: null, start: '', end: '', time_label: '',
     hours: 0, headcount: { default: 1 }, priority: 'normal' };
   const name = textInput(t.name, { autofocus: true });
@@ -140,6 +156,7 @@ export function editUsualTask({ task, areaId = null, areas, subtitle, save }) {
       task ? h('button', { class: 'btn ghost', type: 'button',
         onclick: () => attempt('tasks/save', payload({ archived: !t.archived }), t.archived ? 'Task restored' : 'Task archived') },
       t.archived ? 'Restore' : 'Archive') : null,
+      task && copyFrom && !t.archived ? copyButton(copyFrom, [t.id], () => drawer.close()) : null,
     ], () => drawer.close(), () => attempt('tasks/save', payload(), 'Task saved'), !task),
   });
 }
@@ -207,10 +224,11 @@ function startFrom(query, apply) {
  * `forType`: { name, has } when the task can be kept for the event's type too ("Also
  * for every new Retreat"; `has`: the type has a task of this name), else null.
  * `save(fields, { forType })` and `remove()` return promises; a failed save shows its
- * message in the form.
+ * message in the form. `copyFrom`: { scope, from } of its event or type, to offer
+ * "Copy or move…" (an existing task only), or null.
  */
 export function editEventTask({ task, subtitle, areas, eventDays, followsYes, oneDay = false, areaId = null,
-  startFrom: query = null, forType = null, save, remove }) {
+  startFrom: query = null, forType = null, save, remove, copyFrom = null }) {
   const live = areas.filter((a) => !a.archived);
   const firstArea = live.some((a) => a.id === areaId) ? areaId : live[0]?.id;
   const t = task || { ...EMPTY, area_id: firstArea };
@@ -332,8 +350,10 @@ export function editEventTask({ task, subtitle, areas, eventDays, followsYes, on
       also ? h('div', { class: 'field' }, h('div', { class: 'toggle-line' }, also, hint('alsoForType')),
         h('span', { class: 'field-hint' }, 'Events already planned keep theirs.')) : null,
     ],
-    actions: footer([task && remove ? h('button', { class: 'btn ghost danger', type: 'button',
-      onclick: async () => { if (await remove() !== false) drawer.close(); } }, 'Remove') : null],
-    () => drawer.close(), submit, !task),
+    actions: footer([
+      task && remove ? h('button', { class: 'btn ghost danger', type: 'button',
+        onclick: async () => { if (await remove() !== false) drawer.close(); } }, 'Remove') : null,
+      task && copyFrom ? copyButton(copyFrom, [task.id, ...(task.times || []).map((time) => time.id)], () => drawer.close()) : null,
+    ], () => drawer.close(), submit, !task),
   });
 }

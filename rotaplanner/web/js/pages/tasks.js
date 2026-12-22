@@ -12,7 +12,7 @@ import { changed, needPen } from '../actions.js';
 import { openSkills } from '../skills.js';
 import { boardContext, eventSubject, openEventSettings } from '../events.js';
 import { editType, typeSubject } from './eventtypes.js';
-import { eventBoard, forgetOpenedAreas } from './tasks-event.js';
+import { eventBoard, eventTools, forgetOpenedAreas } from './tasks-event.js';
 import { usualBoard, usualTools } from './tasks-usual.js';
 
 export const TYPICAL = 'typical';
@@ -101,6 +101,7 @@ export function mountTasks(container) {
     // What the board shows: an event (month side) or an event type (typical side), else the usual tasks.
     const type = setup && config && side === 'typical' && lens.typeId ? setup.event_types.find((t) => t.id === lens.typeId) : null;
     const event = setup && config && side === 'month' && lens.eventId ? (config.events || []).find((e) => e.id === lens.eventId) : null;
+    const subject = type ? typeSubject(type, config.areas) : event ? eventSubject(event, boardContext(config)) : null;
 
     const head = h('header', { class: 'page-head' },
       h('div', {}, h('h1', {}, 'Tasks & Areas'),
@@ -143,15 +144,13 @@ export function mountTasks(container) {
         side === 'typical' ? changes(h('button', { class: 'btn small ghost', type: 'button', dataset: { focusId: 'new-type' },
           onclick: () => editType(null, { onAdded: (added) => choose({ side: 'typical', typeId: added.id }) }) },
         icon('plus'), 'New event type')) : null),
-      type || event ? null : usualTools(config));
+      subject ? eventTools(subject) : usualTools(config));
 
     // A column whose area has tasks of events (month side) or of event types (typical side) names them,
     // each a way to its board.
     const extras = side === 'typical' ? typeLines(setup.event_types) : eventLines(config.area_event_tasks || {});
     replaceKeepingFocus(root, head, scope, show,
-      type ? eventBoard(typeSubject(type, config.areas))
-        : event ? eventBoard(eventSubject(event, boardContext(config)))
-          : usualBoard(config, setup, { lensKey: side, extras }));
+      subject ? eventBoard(subject) : usualBoard(config, setup, { lensKey: side, extras }));
   }
 
   return { render };

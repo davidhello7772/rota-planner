@@ -148,7 +148,7 @@ class MonthTest(unittest.TestCase):
         self.assertEqual(shown["from"], {"value": "fest", "label": "Winter festival"})
         self.assertEqual(shown["areas"], [{"area_id": "kitchen", "area": "Kitchen", "color": "orange", "tasks": [
             {"id": self.pieces[0].id, "name": "Registration", "line": "14:00–17:00 (2) · 17:00–19:00 (1)",
-             "placed": 3, "placed_text": "3 people placed"}]}])
+             "placed": 3, "placed_text": "3 placements"}]}])
         self.assertEqual([(p["value"], p["label"], p["group"]) for p in shown["places"]],
                          [(USUAL, "Usual tasks of December 2026", "Usual tasks"),
                           ("calm", "Silent retreat", "Events of December 2026")])

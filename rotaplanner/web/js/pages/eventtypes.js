@@ -89,6 +89,7 @@ export function typeSubject(type, areas) {
     eventDays: setup.event_days,
     subtitle: `For every ${type.name}`,
     startFrom: { scope: 'typical', type: type.id },
+    copyFrom: { scope: 'typical', from: type.id },
     forType: null,  // it is the type itself
     emptyText: 'No task yet: what does every event of this type need that the usual tasks do not cover?',
     strip: [

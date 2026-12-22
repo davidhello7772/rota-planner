@@ -17,6 +17,9 @@
 //     comes from, `task.origin`), emptyActions (nodes beside "+ Add a task" while it has none),
 //     saveTask(fields, { forType }), removeTask(task) (resolves false when refused),
 //     moveTask(from, to) | null (the task at `from` in `tasks` takes the place of the one at `to`),
+//     copyFrom ({ scope: the month's id or 'typical', from: its event's or type's id }: where
+//     "Copy or move tasks…" takes them from, copytasks.js; at the right of the Show row, `eventTools`,
+//     and in a task's form),
 //     and for the usual tasks it gives a number of their own, as the program sends them:
 //     needs (rows: { task_id, name, area_id, people, text, usually, origin? }, in area order),
 //     needChoices (the usual tasks it could give one, by area: [{ area_id, area, tasks: [{ task_id, name, usually }] }]),
@@ -26,6 +29,7 @@
 //     back to usual; a promise that rejects with the program's refusal) }
 // An event with a type (`forType`) shows on each of those cards where its number comes from (`origin`).
 import { changes } from '../components.js';
+import { copyTasksButton } from '../copytasks.js';
 import { h } from '../dom.js';
 import { openNeed } from '../eventneed.js';
 import { icon } from '../icons.js';
@@ -55,7 +59,17 @@ export function openSubjectTask(subject, task, areaId = null) {
     forType: subject.forType ? { name: subject.forType.name, has: Boolean(task?.from_type) } : null,
     save: (fields, options) => subject.saveTask(fields, options),
     remove: task ? () => subject.removeTask(task) : null,
+    copyFrom: subject.copyFrom || null,
   });
+}
+
+/**
+ * The tools of the subject's board, at the right of the Show row where the usual tasks
+ * have theirs: "Copy or move tasks…" once it has a task of its own. Null: none.
+ */
+export function eventTools(subject) {
+  if (!subject.tasks.length || !subject.copyFrom) return null;
+  return h('div', { class: 'board-tools' }, copyTasksButton(subject.copyFrom, `copy-tasks-${subject.kind}-${subject.id}`));
 }
 
 /** A task as a card: the same look as a usual task's; with the arrows when the order can change. */

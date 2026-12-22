@@ -1,6 +1,7 @@
 // Tasks & Areas › Usual tasks: areas in columns, tasks as cards (dragged to reorder
 // or to move to another area), one form per task; "+ Add an area" ends the board.
 import { changes, field, formError, openDialog, segmented, select, textInput } from '../components.js';
+import { copyTasksButton } from '../copytasks.js';
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
 import { errorText, failed, headcountSummary, partsText, PRIORITY_LABELS, skillName, timeText } from '../setup.js';
@@ -13,7 +14,8 @@ import { configOf, saveConfig, TYPICAL } from './tasks.js';
 
 function editTask(task, areaId = null) {
   const config = configOf();
-  editUsualTask({ task, areaId, areas: config.areas, subtitle: `For ${config.title}`, save: saveConfig });
+  editUsualTask({ task, areaId, areas: config.areas, subtitle: `For ${config.title}`, save: saveConfig,
+    copyFrom: { scope: config.scope, from: 'usual' } });
 }
 
 // ---- One area -------------------------------------------------------------
@@ -163,10 +165,11 @@ function saveAsTemplate() {
 
 // ---- The board ------------------------------------------------------------
 
-/** The tools of the usual tasks, at the right of the Show row. */
+/** The tools of the usual tasks, at the right of the Show row ("Copy or move tasks…" as on an event's board). */
 export function usualTools(config) {
   const showArchived = state.session.showArchived;
   return h('div', { class: 'board-tools' },
+    config.tasks.some((t) => !t.archived) ? copyTasksButton({ scope: config.scope, from: 'usual' }, 'copy-tasks-usual') : null,
     config.scope === TYPICAL ? null
       : changes(h('button', { class: 'btn small', type: 'button', onclick: useConfiguration }, icon('repeat'), 'Use the configuration of…')),
     changes(h('button', { class: 'btn small', type: 'button', onclick: saveAsTemplate }, 'Save as a task template…')),

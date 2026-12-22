@@ -369,7 +369,7 @@ def choices(catalog: Catalog, month: Optional[Month], source: Any) -> Json:
                                "name",
                                "line",                # "09:00–13:00 · 1 person", "14:00–17:00 (2) · 17:00–19:00 (1)"
                                "placed",              # placements on it this month (0 in the typical month)
-                               "placed_text"}]}],     # "3 people placed", or ""
+                               "placed_text"}]}],     # "3 placements" (the same person may be there several times), or ""
          "places": [{"value", "label", "group",       # where they can go (never the source), in order;
                      "becomes"}],                     # "group": the heading; "becomes": what a copy is there
          "copy_text": "…",                            # what Copy does
@@ -390,7 +390,7 @@ def choices(catalog: Catalog, month: Optional[Month], source: Any) -> Json:
         count = sum(placed.get(t.id, 0) for t in pieces)
         by_area[-1]["tasks"].append({
             "id": pieces[0].id, "name": pieces[0].name, "line": _line(place, pieces), "placed": count,
-            "placed_text": f"{_count(count, 'person', 'people')} placed" if count else ""})
+            "placed_text": _count(count, "placement") if count else ""})
     others = [USUAL] + ([e.id for e in month.events] if month is not None else [t.id for t in catalog.event_types])
     places = []
     for value in others:
