@@ -413,7 +413,7 @@ export async function openEventSettings(eventId = null, { start: day = null, onA
       kind ? h('div', { class: 'form-grid' }, field('Name', name), typeField) : [field('Name', name), noTypes],
       h('div', { class: 'form-grid' }, field('First day', start), field('Last day', end)),
       big,
-      h('p', { class: 'field-hint' }, 'It can run into the month before or after: those days are planned with their own month, and the event is printed whole. During the event, a usual task uses its “Event day” number, unless the event says its own number for it (Tasks & Areas).')],
+      h('p', { class: 'field-hint' }, 'It can run into the month before or after: those days are planned with their own month, and the event is printed whole. During the event, a usual task needs its usual number, unless the event says its own (Tasks & Areas › the event › “+ A usual task…”).')],
     actions: [event ? h('button', { class: 'btn ghost danger', type: 'button', onclick: remove }, 'Remove') : null,
       h('span', { class: 'spacer' }),
       h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'),

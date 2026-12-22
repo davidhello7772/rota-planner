@@ -82,7 +82,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import appscript, places, retention, transfer
 from .availability import scrub_comments
-from .model import SCHEMA_VERSION, Person, Settings
+from .model import SCHEMA_VERSION, Catalog, Month, Person, Settings
 from .store import Store, StoreError, erased_in, migrate, write_private_json
 
 Json = Dict[str, Any]
@@ -351,6 +351,16 @@ def _person_as_read(person: Json) -> Json:
         return person
 
 
+def _as_read(record: Any, document: Json) -> Json:
+    """A month or the typical month as the program reads it (an older form, with
+    "Event day" numbers, carried over: see ``eventdays.py``); the document as it
+    is if it cannot be read."""
+    try:
+        return record.from_dict(document).to_dict()
+    except Exception:  # noqa: BLE001 — anything unreadable is compared as it is
+        return document
+
+
 def difference(unit: str, mine: Optional[Json], theirs: Optional[Json]) -> str:
     """What differs, in a few plain words, to help choose which to keep."""
     mine, theirs = mine or {}, theirs or {}
@@ -363,6 +373,9 @@ def difference(unit: str, mine: Optional[Json], theirs: Optional[Json]) -> str:
                  f"{sum(1 for k in set(a) & set(b) if a[k] != b[k])} changed"]
         return "People: " + ", ".join(p for p in parts if not p.startswith("0 ")) if any(not p.startswith("0 ") for p in parts) else "Small changes."
     if transfer.MONTH_NAME.match(unit):
+        # As the program reads them: a side still in an older form must not look as if its events changed.
+        mine, theirs = _as_read(Month, mine), _as_read(Month, theirs)
+
         def shifts(doc: Json) -> set:
             return {(x.get("task_id"), x.get("date"), x.get("position"), x.get("person_id"), x.get("guest"))
                     for x in doc.get("assignments", [])}
@@ -375,6 +388,7 @@ def difference(unit: str, mine: Optional[Json], theirs: Optional[Json]) -> str:
                  "events differ" if mine.get("events") != theirs.get("events") else ""]
         return ", ".join(p for p in parts if p).capitalize() or "Other changes (notes, closed days, tasks…)."
     if unit == "catalog.json":
+        mine, theirs = _as_read(Catalog, mine), _as_read(Catalog, theirs)
         a = {t.get("id"): t for t in mine.get("tasks", [])}
         b = {t.get("id"): t for t in theirs.get("tasks", [])}
         changed = sum(1 for k in set(a) | set(b) if a.get(k) != b.get(k))

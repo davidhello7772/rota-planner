@@ -441,7 +441,7 @@ class App:
                 {
                     "date": iso, "day": int(iso[-2:]), "weekday": date.fromisoformat(iso).strftime("%a"),
                     "weekend": date.fromisoformat(iso).weekday() >= 5,
-                    "day_type": month.day_type(iso), "set_by_hand": iso in month.day_types,
+                    "day_type": month.day_type(iso),   # "event" when an event covers it (shaded)
                     **days_overview["days"][iso],
                 }
                 for iso in month.dates()
@@ -948,13 +948,6 @@ class App:
         result = self.month_setup(month_id)
         result["missing_months"] = missing
         return result
-
-    def set_day_type(self, month_id: str, body: Json) -> Json:
-        day_type = str(body["day_type"]) if body.get("day_type") else None
-        iso = str(body.get("date"))
-        what = {None: ": back to what the events say", "event": " set as an event day", "normal": " set as a normal day"}
-        return self._setup_change(month_id, lambda m: month_setup.set_day_type(m, iso, day_type),
-                                  label=lambda: f"{day_text(iso)}{what[day_type]}")
 
     def reapply_regulars(self, month_id: str, _body: Json) -> Json:
         around = self._around(month_id)
@@ -1550,7 +1543,10 @@ class App:
             "scope": scope,
             "title": "Typical month" if scope == TYPICAL else target.title(),
             "areas": [a.to_dict() for a in target.areas],
-            "tasks": [t.to_dict() for t in target.tasks if not t.event_id],
+            # Each with what the month's events (or the event types) say for it: its form and its card show it.
+            "tasks": [{**t.to_dict(), "during": month_setup.during_events(
+                t, month.events if month else self.catalog.event_types, typical=month is None)}
+                for t in target.tasks if not t.event_id],
             # A month's events with their own tasks, as Set up has them (the board shows each one).
             "events": [self._event_json(e, month) for e in month.events] if month else [],
             "area_event_tasks": self._area_event_tasks(month) if month else {},
@@ -1620,6 +1616,9 @@ class App:
         target = self._target(scope)
         areas = [a for a in target.areas if not a.archived]
         area_ids, skill_ids = {a.id for a in areas}, {s.id for s in self.catalog.skills}
+        subject = (next((t for t in self.catalog.event_types if t.id == query.get("type")), None) if scope == TYPICAL
+                   else next((e for e in target.events if e.id == query.get("event")), None))
+        needs = demand.event_needs(subject)  # what it says for the usual tasks
 
         def times_label(pieces: List[Task]) -> str:
             if len(pieces) == 1:
@@ -1631,7 +1630,7 @@ class App:
                     for pieces in editing.task_groups(tasks)]
 
         usual = [{"label": f"{area.name} › {task.name}",
-                  "fields": editing.starting_point([task], area_ids, skill_ids)}
+                  "fields": editing.starting_point([task], area_ids, skill_ids, needs)}
                  for area in areas for task in target.tasks
                  if task.area_id == area.id and not task.event_id and not task.archived]
         groups = [{"kind": "usual", "label": "Usual tasks", "tasks": usual}]

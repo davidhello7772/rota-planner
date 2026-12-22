@@ -140,12 +140,6 @@ class UndoTest(unittest.TestCase):
         expect("Off-rota event added: Concert")
         app.save_marker(M, {"marker": {"kind": "note", "label": "Bring chairs", "start": "2026-12-27", "end": "2026-12-27"}})
         expect("Note added: Bring chairs")
-        app.set_day_type(M, {"date": "2026-12-29", "day_type": "event"})
-        expect("Tue 29 Dec set as an event day")
-        app.set_day_type(M, {"date": "2026-12-29", "day_type": "normal"})
-        expect("Tue 29 Dec set as a normal day")
-        app.set_day_type(M, {"date": "2026-12-29", "day_type": None})
-        expect("Tue 29 Dec: back to what the events say")
 
         # Availability: never the comment, and no name for a comment marked.
         result = app.availability_apply(M, {"replies": [
@@ -217,7 +211,6 @@ class UndoTest(unittest.TestCase):
         app.clear(M, self.slot("lunch", 2))                                  # already open
         app.set_note(M, {**self.slot("lunch", 1), "note": "Arrives at ten"})  # the same note
         app.highlight(M, {**self.slot("supper", 3), "on": False})            # not highlighted
-        app.set_day_type(M, {"date": "2026-12-29", "day_type": None})        # nothing set by hand
         app.availability_set(M, {"person_id": "cleo", "unavailable": []})
         app.availability_set(M, {"person_id": "cleo", "unavailable": []})   # the same again
         self.assertEqual(saves, [M])  # only the first availability_set changed something

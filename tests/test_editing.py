@@ -218,10 +218,10 @@ class CatalogTest(unittest.TestCase):
     def test_starting_points_are_ready_made_form_fields(self):
         tasks = {t.id: t for t in self.catalog.tasks}
         areas, skills = {"kitchen", "security"}, {"cook", "guard"}
-        # A usual task: one time, the most people it ever asks for (3 on event days), hours from its times.
+        # A usual task: one time, the most people it ever asks for (2 at weekends), hours from its times.
         self.assertEqual(editing.starting_point([tasks["helper"]], areas, skills), {
             "name": "Kitchen helper", "area_id": "kitchen", "skill_id": None, "hours": None, "event_days": "all",
-            "on_month_rota": None, "times": [{"start": "10:00", "end": "13:00", "people": 3}]})
+            "on_month_rota": None, "times": [{"start": "10:00", "end": "13:00", "people": 2}]})
         # Hours of its own (a night counted 0 h), an area and a skill the new task cannot have.
         night = editing.starting_point([tasks["night"]], {"kitchen"}, {"cook"})
         self.assertEqual((night["hours"], night["area_id"], night["skill_id"]), (0, None, None))
@@ -241,10 +241,10 @@ class CatalogTest(unittest.TestCase):
     def test_task_form(self):
         task = editing.save_task(self.catalog, self.catalog, {
             "name": "Garden", "area_id": "kitchen", "start": "9.30", "end": "11:00", "periods": ["morning"],
-            "headcount": {"sat": "2", "event": 3, "mon": 0},
+            "headcount": {"sat": "2", "sun": 3, "mon": 0},
         })
         self.assertEqual((task.start, task.end, task.hours), ("09:30", "11:00", 1.5))
-        self.assertEqual(task.headcount, {"sat": 2, "event": 3})
+        self.assertEqual(task.headcount, {"sat": 2, "sun": 3})
         night = editing.save_task(self.catalog, self.catalog, {"name": "Night", "area_id": "kitchen", "start": "22:00", "end": "06:00"})
         self.assertEqual(night.hours, 8.0)
         long = editing.save_task(self.catalog, self.catalog, {"name": "Long", "area_id": "kitchen",
@@ -256,7 +256,9 @@ class CatalogTest(unittest.TestCase):
         for bad in ({"area_id": "kitchen"}, {"name": "X", "area_id": "nope"},
                     {"name": "X", "area_id": "kitchen", "start": "25:00", "end": "26:00"},
                     {"name": "X", "area_id": "kitchen", "start": "09:00"},
-                    {"name": "X", "area_id": "kitchen", "headcount": {"someday": 1}}):
+                    {"name": "X", "area_id": "kitchen", "headcount": {"someday": 1}},
+                    # No "Event day" number any more: during an event, the event says its own.
+                    {"name": "X", "area_id": "kitchen", "headcount": {"event": 1}}):
             with self.assertRaises(ValueError, msg=str(bad)):
                 editing.save_task(self.catalog, self.catalog, bad)
 

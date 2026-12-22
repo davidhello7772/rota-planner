@@ -22,7 +22,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List
 
-from . import demand, editing, erasure, taskcopy, view
+from . import demand, editing, erasure, month_setup, taskcopy, view
 from .availability import scrub_comments
 from .model import SCHEMA_VERSION, Catalog, ConfigTemplate, Month, Person, Settings
 from .store import Store, StoreError, migrate
@@ -209,8 +209,9 @@ def _set_up_screens_work(catalog: Catalog, people: List[Person], months: List[Mo
     either: the list of skills (the names of the tasks that need each one, in
     every month and template), and for each task of the typical month, of an
     event type or of a month, how many people it usually needs and the most it
-    ever asks for (Tasks & Areas, "Start from"), and the window "Copy or move
-    tasks" for each place of the board."""
+    ever asks for (Tasks & Areas, "Start from"), for each usual task what the
+    events (or the event types) say for it (its form and its card), and the window
+    "Copy or move tasks" for each place of the board."""
     editing.skills_overview(catalog, people, [*months, *templates])
     tasks = [*catalog.tasks, *(t for event_type in catalog.event_types for t in event_type.tasks),
              *(t for month in months for t in month.tasks)]
@@ -225,6 +226,12 @@ def _set_up_screens_work(catalog: Catalog, people: List[Person], months: List[Mo
     for month in months:
         for place in [taskcopy.USUAL, *(e.id for e in month.events)]:
             taskcopy.choices(catalog, month, place)
+    for task in catalog.tasks:
+        month_setup.during_events(task, catalog.event_types, typical=True)
+    for month in months:
+        for task in month.tasks:
+            if task.event_id is None:
+                month_setup.during_events(task, month.events)
 
 
 def _numbers_fit(item: Any) -> bool:

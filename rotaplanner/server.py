@@ -71,7 +71,6 @@ MONTH_ACTIONS = {
     "tasks/copy": "copy_tasks",
     "markers/save": "save_marker",
     "markers/delete": "delete_marker",
-    "daytype": "set_day_type",
     "regulars/apply": "reapply_regulars",
     "availability/preview": "availability_preview",
     "availability/apply": "availability_apply",

@@ -16,8 +16,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 from . import demand, editing
 from .editing import TaskConfig
 from .model import (
-    EVENT_DAY,
-    NORMAL_DAY,
+    DEFAULT_HEADCOUNT,
+    WEEKDAY_KEYS,
     Assignment,
     Catalog,
     Event,
@@ -37,7 +37,6 @@ from .schedule import Schedule
 Json = Dict[str, Any]
 MARKER_KINDS = {"closed": "Closed", "offrota": "Off-rota event", "note": "Note"}
 NEARLY_ALL = 0.9  # needing more than this share of what people can give is worth a warning
-DAY_TYPES = (NORMAL_DAY, EVENT_DAY)
 
 
 def next_month_after(year: int, month: int) -> tuple:
@@ -103,7 +102,7 @@ def _label(data: Json, key: str, what: str) -> str:
 
 
 def save_event(month: Month, data: Json) -> Event:
-    """Add or change an event. Its days count as event days (more people needed)."""
+    """Add or change an event."""
     name = _label(data, "name", "event")
     start, end = _dates(month, data)
     event = next((e for e in month.events if e.id == data.get("id")), None)
@@ -362,20 +361,53 @@ def need_origin(event: Event, event_type: Optional[EventType], task_id: str) -> 
 
 def usually_text(month: Month, task: Task, event: Event) -> str:
     """What a usual task needs on the days of ``event`` in this month when the event
-    says no number for it ("Back to usual"): its weekday number, raised on event
-    days by its "Event day" number, or another event's number; "2", "2–3" or
-    "none". Closures and numbers typed for one day aside."""
+    says no number for it ("Back to usual"): its weekday number, or another
+    event's number; "2", "2–3" or "none". Closures and numbers typed for one
+    day aside."""
     silent = copy.copy(event)
     silent.needs = {}
     events = [silent if e.id == event.id else e for e in month.events]
     in_month = set(month.dates())
-    counts = [demand.rule_headcount(task, iso, month.day_type(iso), events) for iso in event.dates() if iso in in_month]
+    counts = [demand.rule_headcount(task, iso, events) for iso in event.dates() if iso in in_month]
     return demand.range_text(counts) if any(counts) else "none"
 
 
 def need_text(count: int, usually: str) -> str:
     """ "4 people (usually 2)", "not needed (usually 2)"."""
     return f"{_need_words(count)} (usually {usually})"
+
+
+def during_events(task: Task, items: Sequence[Any], typical: bool = False) -> Json:
+    """What the events of a month (``items``), or the event types (``typical``),
+    say for a usual task, as its form and its card show it (every word made here):
+
+    ``{"title": "During events:", "items": [{"kind": "event", "id": …, "text":
+    "Weekend retreat: 2 people"}…], "hint": …, "card": "Only during events" or None}``.
+    ``items`` is empty, and ``hint`` says where an event can give a number, when
+    none names the task. ``card``: a task with no number on any weekday that one
+    of them needs."""
+    rows = []
+    for item in items:
+        count = demand.event_needs(item).get(task.id)
+        if count is not None:
+            rows.append((item, count))
+    weekdays = [task.headcount.get(key, task.headcount.get(DEFAULT_HEADCOUNT, 0)) for key in WEEKDAY_KEYS]
+    if typical:
+        title = "During new events:"
+        hint = ("Events already planned keep their own numbers." if rows else
+                "An event type can say its own number for this task, given to every new event of the type: "
+                "Tasks & Areas › Typical month › the type › “+ A usual task…”.")
+    else:
+        title = "During events:"
+        hint = None if rows else ("During an event, the event can say its own number for this task: "
+                                  "Tasks & Areas › the event › “+ A usual task…”.")
+    return {
+        "title": title,
+        "items": [{"kind": "type" if typical else "event", "id": item.id, "text": f"{item.name}: {_need_words(count)}"}
+                  for item, count in rows],
+        "hint": hint,
+        "card": "Only during events" if not any(weekdays) and any(count > 0 for _, count in rows) else None,
+    }
 
 
 def from_type(task: Task, event_type: Optional[EventType]) -> bool:
@@ -594,26 +626,12 @@ def delete_marker(month: Month, marker_id: str) -> bool:
     return len(month.markers) != before
 
 
-def set_day_type(month: Month, iso: str, day_type: Optional[str]) -> bool:
-    """Treat one day as an event day or a normal day; ``None``: decided by the events."""
-    if iso not in month.dates():
-        raise ValueError("That date is not in this month.")
-    if day_type is None:
-        return month.day_types.pop(iso, None) is not None
-    if day_type not in DAY_TYPES:
-        raise ValueError("Unknown kind of day.")
-    if month.day_types.get(iso) == day_type:
-        return False
-    month.day_types[iso] = day_type
-    return True
-
-
 # --------------------------------------------------------------------------
 # Events and closures running over two months
 #
 # Such an event is one event: each month it touches keeps a copy under the
-# same id, so that its days count as event days there. ``sync_item`` keeps the
-# copies in line after a change in one of the months.
+# same id, so that it counts there too (its tasks, its numbers). ``sync_item``
+# keeps the copies in line after a change in one of the months.
 # --------------------------------------------------------------------------
 
 LINKED_KINDS = ("events", "markers")

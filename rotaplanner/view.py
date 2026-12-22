@@ -159,7 +159,7 @@ def month_view(
             cells[f"{task.id}|{iso}"] = {
                 "time": schedule.task_on(task.id, iso).time_text() if change else None,
                 "required": required,
-                "usual": demand.rule_headcount(task, iso, month.day_type(iso), month.events),
+                "usual": demand.rule_headcount(task, iso, month.events),
                 "adjusted": iso in adjusted_days,
                 "closed": closed.label if closed else None,
                 "need": need,   # None, or the day's own number and its words
@@ -250,14 +250,13 @@ def _line_needs(month: Month, lines: Dict[str, str]) -> Dict[str, Json]:
 
 def _day_json(month: Month, iso: str, stats: Counter, week: int) -> Json:
     day = parse_date(iso)
-    day_type = month.day_type(iso)
     return {
         "date": iso,
         "week": week,   # its index in "calendar_weeks"
         "day": day.day,
         "weekday": day.strftime("%a"),
         "weekend": day.weekday() >= 5,
-        "day_type": day_type,
+        "day_type": month.day_type(iso),   # "event" when an event covers it (shaded)
         "required": stats["required"],
         "filled": stats["filled"],
         "conflicts": stats["conflicts"],

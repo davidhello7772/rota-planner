@@ -49,7 +49,10 @@ export function usualCount(task, weekday) {
   return task.headcount[weekday] ?? task.headcount.default ?? 0;
 }
 
-/** "Every day 1 · Sun 7 · Events 2" */
+/**
+ * "Every day 1 · Sun 7": a usual task's numbers, Monday to Sunday. Without any: the
+ * program's words when an event needs it (`task.during.card`: "Only during events").
+ */
 export function headcountSummary(task) {
   const counts = WEEKDAYS.map(([key]) => usualCount(task, key));
   const parts = [];
@@ -58,8 +61,7 @@ export function headcountSummary(task) {
   } else {
     WEEKDAYS.forEach(([, label], i) => { if (counts[i]) parts.push(`${label} ${counts[i]}`); });
   }
-  if (task.headcount.event) parts.push(`Events ${task.headcount.event}`);
-  return parts.join(' · ') || 'Not needed (except days set by hand)';
+  return parts.join(' · ') || task.during?.card || 'Not needed (except days set by hand)';
 }
 
 export function timeText(task) {

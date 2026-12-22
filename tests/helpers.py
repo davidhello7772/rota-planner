@@ -24,7 +24,7 @@ def catalog() -> Catalog:
             Task("lunch", "kitchen", "Lunch cook", periods=["morning"], skill_id="cook",
                  start="09:00", end="13:00", hours=4, headcount={"default": 1}),
             Task("helper", "kitchen", "Kitchen helper", periods=["morning"],
-                 start="10:00", end="13:00", hours=3, headcount={"sat": 2, "sun": 2, "event": 3}),
+                 start="10:00", end="13:00", hours=3, headcount={"sat": 2, "sun": 2}),
             Task("supper", "kitchen", "Supper cook", periods=["afternoon"], skill_id="cook",
                  start="16:00", end="19:00", hours=3, headcount={"default": 1}),
             Task("night", "security", "Night guard", periods=["evening"], skill_id="guard",

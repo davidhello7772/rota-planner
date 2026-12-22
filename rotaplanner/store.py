@@ -137,6 +137,25 @@ def _retention_older_programs_would_drop(document: Dict[str, Any]) -> Dict[str, 
     return document
 
 
+def _event_day_numbers_carried_over(document: Dict[str, Any]) -> Dict[str, Any]:
+    """Format 10 → 11: nothing to transform. A usual task no longer has an "Event
+    day" number, nor a day a kind chosen by hand: an event says its own number
+    for a usual task instead (``Event.needs``). An older program would still
+    offer both, and what is typed there would come back here as an older form
+    to carry over again, the numbers of the events mixed with "Event day"
+    numbers: so with a higher number it refuses the newer files instead, on a
+    second computer not yet updated for example.
+
+    The numbers of older files are carried over where the records are built
+    (``eventdays.py``, through ``Month.from_dict``, ``Catalog.from_dict`` and
+    ``ConfigTemplate.from_dict``), not here: other computers compare documents
+    by their content (``sync.rank``), and a transform here would give the same
+    data two hashes, one on each side of an update (a false "both changed"),
+    or a new version of every month on every computer at update time. Read
+    at record level, a document does not change until someone really saves it."""
+    return document
+
+
 MIGRATIONS: Dict[int, Migration] = {
     1: _tasks_get_periods,
     2: _events_decide_main_rota,
@@ -147,6 +166,7 @@ MIGRATIONS: Dict[int, Migration] = {
     7: _email_older_programs_would_drop,
     8: _erased_older_programs_would_drop,
     9: _retention_older_programs_would_drop,
+    10: _event_day_numbers_carried_over,
 }
 """Upgrade steps, keyed by the version they upgrade *from*.
 

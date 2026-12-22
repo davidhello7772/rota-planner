@@ -13,7 +13,6 @@ from . import demand, emails, retention
 from .model import (
     ANYTIME,
     DEFAULT_HEADCOUNT,
-    EVENT_DAY,
     EVENT_TASK_DAYS,
     EVENT_TASKS_PRINTED,
     FREQUENCIES,
@@ -389,10 +388,11 @@ def save_task(config: TaskConfig, catalog: Catalog, data: Json) -> Task:
         hours = duration_hours(start, end) or 0.0
 
     headcount = {}
-    allowed_keys = set(WEEKDAY_KEYS) | {DEFAULT_HEADCOUNT, EVENT_DAY} | {d.id for d in catalog.day_types}
+    # A number for each weekday, or for every day. During an event, the event says its own (``Event.needs``).
+    allowed_keys = set(WEEKDAY_KEYS) | {DEFAULT_HEADCOUNT}
     for key, value in (data.get("headcount") or {}).items():
         if key not in allowed_keys:
-            raise ValueError(f"Unknown kind of day: {key}.")
+            raise ValueError(f"Unknown day: {key}.")
         count = number({"v": value}, "v", 0, MAX_HEADCOUNT, "Number of people")
         if count:
             headcount[key] = int(count)
@@ -557,7 +557,8 @@ def save_event_task(config: TaskConfig, catalog: Catalog, data: Json) -> List[Ta
     return pieces
 
 
-def starting_point(pieces: List[Task], area_ids: Iterable[str], skill_ids: Iterable[str]) -> Json:
+def starting_point(pieces: List[Task], area_ids: Iterable[str], skill_ids: Iterable[str],
+                   needs: Optional[Dict[str, int]] = None) -> Json:
     """The fields of the form of a new task of an event (or of an event type) made
     from an existing task (``pieces``: its times, a usual task being one), ready
     to fill in: ``{name, area_id, skill_id, hours, event_days, on_month_rota,
@@ -566,7 +567,9 @@ def starting_point(pieces: List[Task], area_ids: Iterable[str], skill_ids: Itera
     ``area_id`` / ``skill_id`` are None when the area is not one of ``area_ids``
     (those the new task may use) or the skill no longer exists. ``hours`` is None
     when the hours come from the times (several times, or exactly their length).
-    A usual task gives one time, with the most people it ever asks for.
+    A usual task gives one time, with the number the event (or the type) the new task
+    is for says for it (``needs``: ``demand.event_needs``), else the most people it
+    ever asks for on a weekday.
     """
     first = pieces[0]
     hours: Optional[float] = None
@@ -579,7 +582,8 @@ def starting_point(pieces: List[Task], area_ids: Iterable[str], skill_ids: Itera
         "hours": hours,
         "event_days": first.event_days if first.event_days in EVENT_TASK_DAYS else "all",
         "on_month_rota": first.on_month_rota,
-        "times": [{"start": p.start, "end": p.end, "people": demand.most_people(p)} for p in pieces],
+        "times": [{"start": p.start, "end": p.end, "people": (needs or {}).get(p.id) or demand.most_people(p)}
+                  for p in pieces],
     }
 
 

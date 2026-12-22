@@ -25,7 +25,9 @@ class DemandTest(unittest.TestCase):
         self.assertNotIn(("helper", "2026-12-01"), needs)          # Tuesday: nobody
         self.assertEqual(needs[("helper", "2026-12-05")], 2)       # Saturday
         month.events.append(Event("e", "Retreat", "2026-12-08", "2026-12-08"))
-        self.assertEqual(demand.required(month)[("helper", "2026-12-08")], 3)
+        self.assertNotIn(("helper", "2026-12-08"), demand.required(month))   # an event alone changes nothing
+        month.events[0].needs = {"helper": 3}
+        self.assertEqual(demand.required(month)[("helper", "2026-12-08")], 3)   # the event says how many
 
     def test_closure_cancels_tasks_except_the_kept_ones(self):
         month = h.month()
@@ -49,13 +51,13 @@ class DemandTest(unittest.TestCase):
         month.events.append(Event("e", "Winter festival", "2026-12-04", "2026-12-06", needs={"lunch": 4, "helper": 1}))
         needs = demand.required(month)
         self.assertEqual([needs[("lunch", f"2026-12-0{d}")] for d in (3, 4, 5, 6, 7)], [1, 4, 4, 4, 1])
-        # Exactly the event's number, even below the weekend's 2 and the "Event day" 3 of the helper.
+        # Exactly the event's number, even below the weekend's 2 of the helper.
         self.assertEqual([needs.get(("helper", f"2026-12-0{d}")) for d in (4, 5, 6, 7)], [1, 1, 1, None])
         self.assertEqual(demand.event_need(month.tasks[0], "2026-12-04", month.events), (month.events[0], 4))
         self.assertIsNone(demand.event_need(month.tasks[0], "2026-12-07", month.events))
         task = month.tasks[0]
-        self.assertEqual(demand.rule_headcount(task, "2026-12-04", "event", month.events), 4)
-        self.assertEqual(demand.rule_headcount(task, "2026-12-04", "event"), 1)   # without events: its own rule
+        self.assertEqual(demand.rule_headcount(task, "2026-12-04", month.events), 4)
+        self.assertEqual(demand.rule_headcount(task, "2026-12-04"), 1)   # without events: its own rule
 
     def test_zero_means_not_needed_and_no_entry_is_as_today(self):
         month = h.month()
@@ -63,7 +65,7 @@ class DemandTest(unittest.TestCase):
         needs = demand.required(month)
         self.assertNotIn(("lunch", "2026-12-12"), needs)
         self.assertEqual(needs[("supper", "2026-12-12")], 1)   # not named: as usual
-        self.assertEqual(needs[("helper", "2026-12-12")], 3)   # not named: raised by its "Event day" number
+        self.assertEqual(needs[("helper", "2026-12-12")], 2)   # not named: its Saturday number
 
     def test_two_events_on_a_day_the_larger_number(self):
         month = h.month()

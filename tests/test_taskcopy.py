@@ -50,14 +50,27 @@ class MonthTest(unittest.TestCase):
         self.assertEqual(report["notes"], [])
 
     def test_a_usual_task_becomes_what_start_from_makes(self):
-        report = self.copy(USUAL, "calm", ["helper"])  # Kitchen helper: 2 at weekends, 3 on event days
+        report = self.copy(USUAL, "calm", ["helper"])  # Kitchen helper: 2 at weekends
         [task] = self.tasks_of("calm")
         self.assertEqual(report["made"], [task.id])
         fields = editing.starting_point([self.month.tasks[1]], ["kitchen", "security"], ["cook", "guard"])
         self.assertEqual((task.name, task.area_id, task.start, task.end, task.headcount, task.event_days),
-                         (fields["name"], "kitchen", "10:00", "13:00", {"default": 3}, "all"))
+                         (fields["name"], "kitchen", "10:00", "13:00", {"default": 2}, "all"))
         self.assertEqual((task.periods, task.on_month_rota, task.priority), (["morning"], None, "normal"))
         self.assertEqual(report["text"], "Task copied to Silent retreat: Kitchen helper")
+
+    def test_a_usual_task_takes_the_number_the_event_says_for_it(self):
+        tea = Task("tea", "kitchen", "Afternoon tea", start="15:00", end="16:00", hours=1, headcount={})
+        self.month.tasks.append(tea)
+        self.month.events[-2].needs = {"tea": 4, "helper": 0}   # Winter festival
+        line = {t["id"]: t["line"] for area in taskcopy.choices(self.catalog, self.month, USUAL)["areas"]
+                for t in area["tasks"]}
+        self.assertEqual(line["tea"], "15:00–16:00 · Only during events: 4 people")
+        self.copy(USUAL, "fest", ["tea", "helper"])
+        self.copy(USUAL, "calm", ["tea"])   # says nothing for it
+        self.assertEqual({t.name: t.headcount for t in self.tasks_of("fest") if not t.piece_of},
+                         {"Afternoon tea": {"default": 4}, "Kitchen helper": {"default": 2}})
+        self.assertEqual([t.headcount for t in self.tasks_of("calm")], [{"default": 1}])
 
     def test_a_usual_task_without_clock_times_keeps_its_parts_of_the_day(self):
         self.month.tasks.append(Task("garden", "kitchen", "Herb garden", periods=["afternoon"], hours=1.5,
@@ -178,6 +191,13 @@ class TypicalMonthTest(unittest.TestCase):
 
     def types(self, type_id):
         return next(t for t in self.catalog.event_types if t.id == type_id)
+
+    def test_a_usual_task_takes_the_number_the_type_says_for_it(self):
+        self.catalog.event_types[0].needs = {"lunch": 3}
+        taskcopy.copy_tasks(self.catalog, None, USUAL, "retreat", ["lunch"], False)
+        self.assertEqual([t.headcount for t in self.catalog.event_types[0].tasks], [{"default": 3}])
+        fields = editing.starting_point([self.catalog.tasks[0]], ["kitchen"], ["cook"], {self.catalog.tasks[0].id: 3})
+        self.assertEqual(fields["times"][0]["people"], 3)   # "Start from", in the form of a new task
 
     def test_a_usual_task_into_a_type_and_moved_back(self):
         report = self.copy(USUAL, "retreat", ["supper"])

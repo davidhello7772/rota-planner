@@ -109,7 +109,7 @@ button.lens-name { overflow-wrap: anywhere; }
 .area-column.add-column { flex-direction: row; align-items: center; justify-content: center; gap: var(--space-2); min-height: 6rem; border-style: dashed; border-color: var(--line-strong); background: none; box-shadow: none; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
 .area-column.add-column:hover { border-color: var(--accent); color: var(--accent); }
 /* An event's (or a type's) usual tasks with a number of their own: under a dashed line, small
-   cards tinted like the "Event day" column of a usual task's form, then "+ A usual task…". */
+   cards tinted like the event days of the calendar, then "+ A usual task…". */
 .column-divider { margin: var(--space-1) var(--space-2) 0; padding: var(--space-2) var(--space-1) var(--space-1); border-top: 1px dashed var(--line-strong); font-size: var(--fs-xs); font-weight: 600; color: var(--text-3); }
 .need-cards { flex: none; display: flex; flex-direction: column; gap: var(--space-1); padding: 0 var(--space-2); }
 .need-card { display: flex; flex-direction: column; gap: 1px; padding: var(--space-1) var(--space-2); border: 1px solid var(--warn-line); border-radius: var(--radius); background: var(--warn-weak); color: var(--text); text-align: left; cursor: pointer; }
@@ -132,7 +132,6 @@ button.lens-name { overflow-wrap: anywhere; }
 .count-table th { font-size: var(--fs-xs); color: var(--text-3); font-weight: 600; padding: 0 2px var(--space-1); }
 .count-table td { padding: 0 2px; }
 .count-table .input { width: 100%; text-align: center; padding: 0 2px; }
-.count-table .event-col { background: var(--warn-weak); }
 .swatches button { width: 2rem; padding: 0; display: grid; place-items: center; }
 .swatches .swatch { width: 1rem; height: 1rem; }
 

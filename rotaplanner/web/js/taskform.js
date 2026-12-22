@@ -21,6 +21,7 @@ import { icon } from './icons.js';
 import { api } from './api.js';
 import { openCopyTasks } from './copytasks.js';
 import { hint } from './help.js';
+import { openBoard } from './ui.js';
 import { errorText, PERIOD_LABELS, PRIORITY_LABELS, WEEKDAYS } from './setup.js';
 import { skillSelect } from './skills.js';
 
@@ -56,6 +57,24 @@ const copyButton = (copyFrom, ids, close) => h('button', { class: 'btn ghost', t
 // ---- A usual task -----------------------------------------------------------------
 
 /**
+ * "During events: Weekend retreat: 2 people · Winter festival: not needed": what the
+ * month's events (or the event types) say for the task, as the program words it
+ * (`during`, sent with the task); each name opens the board on that event or type.
+ * Nothing for a new task.
+ */
+function duringLine(during, close) {
+  if (!during) return null;
+  const go = (item) => () => {
+    close();
+    openBoard(item.kind === 'type' ? { side: 'typical', typeId: item.id } : { side: 'month', eventId: item.id });
+  };
+  return h('p', { class: 'field-hint' },
+    during.items.length ? [h('span', {}, during.title), ' ', during.items.map((item, index) => [index ? ' · ' : null,
+      h('button', { class: 'link', type: 'button', onclick: go(item) }, item.text)])] : null,
+    during.hint ? [during.items.length ? ' ' : null, during.hint] : null);
+}
+
+/**
  * The form of a usual task (`task` null: a new one, in `areaId`). `areas`: those of its
  * configuration (archived ones flagged); `subtitle`: "For December 2026".
  * `save(path, body, message)`: sends a change of the configuration (`saveConfig`), a promise.
@@ -83,7 +102,7 @@ export function editUsualTask({ task, areaId = null, areas, subtitle, save, copy
   const skill = skillSelect(t.skill_id);
   const priority = segmented(Object.entries(PRIORITY_LABELS).map(([value, text]) => ({ value, label: text })), t.priority, { label: 'Priority' });
 
-  // How many people, per kind of day.
+  // How many people, per weekday.
   const counts = {};
   const countInput = (key, value) => {
     counts[key] = numberInput(value || '', { min: 0, max: 30, step: 1, placeholder: '0', 'aria-label': key });
@@ -93,10 +112,9 @@ export function editUsualTask({ task, areaId = null, areas, subtitle, save, copy
   const everyDay = numberInput('', { min: 0, max: 30, step: 1, placeholder: '–', 'aria-label': 'Same every day' });
   everyDay.addEventListener('input', () => WEEKDAYS.forEach(([key]) => { counts[key].value = everyDay.value; }));
   const table = h('table', { class: 'count-table' },
-    h('thead', {}, h('tr', {}, WEEKDAYS.map(([, text]) => h('th', {}, text)), h('th', { class: 'event-col' }, 'Event day', hint('eventDay')), h('th', {}, 'All days'))),
+    h('thead', {}, h('tr', {}, WEEKDAYS.map(([, text]) => h('th', {}, text)), h('th', {}, 'All days'))),
     h('tbody', {}, h('tr', {},
       WEEKDAYS.map(([key]) => h('td', {}, countInput(key, usual(key) || ''))),
-      h('td', { class: 'event-col' }, countInput('event', t.headcount.event)),
       h('td', {}, everyDay))));
 
   // The program says how long the times make, and which parts of the day they cover.
@@ -149,7 +167,8 @@ export function editUsualTask({ task, areaId = null, areas, subtitle, save, copy
         h('span', { class: 'field-hint' }, 'When people are short, essential tasks are filled first and optional ones left open.')),
       h('h3', { class: 'form-section' }, 'How many people?'),
       table,
-      h('p', { class: 'field-hint' }, 'On an event day, the larger of the weekday number and the event number applies. Single days can be changed on the rota itself. One event can say its own number for this task: Tasks & Areas › the event › “+ A usual task…”.'),
+      h('p', { class: 'field-hint' }, 'Single days can be changed on the rota itself.'),
+      duringLine(task?.during, () => drawer.close()),
     ],
     actions: footer([
       task ? h('button', { class: 'btn ghost', type: 'button', onclick: () => attempt('tasks/duplicate', { id: t.id }, 'Task duplicated') }, 'Duplicate') : null,

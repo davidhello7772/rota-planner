@@ -11,25 +11,20 @@ keys, so records serialise to JSON without conversion.
 from __future__ import annotations
 
 import calendar
+import copy
 import math
 import uuid
 from dataclasses import asdict, dataclass, field, fields
 from datetime import date, timedelta
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 PERIODS = ("morning", "afternoon", "evening")
 ANYTIME = "anytime"
 """Period of a task that can be done at any moment of the day."""
 WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 PRIORITIES = ("critical", "normal", "optional")
-
-NORMAL_DAY = "normal"
-"""Day type of an ordinary day: headcount comes from the weekday."""
-
-EVENT_DAY = "event"
-"""Day type of event and retreat days; always available."""
 
 DEFAULT_HEADCOUNT = "default"
 """Headcount key used when a task needs the same number of people every day."""
@@ -170,14 +165,6 @@ class Area(Record):
 
 
 @dataclass
-class DayType(Record):
-    """A special kind of day (event, festival…) with its own headcounts."""
-
-    id: str
-    name: str
-
-
-@dataclass
 class Task(Record):
     """One line of the rota: something that needs people on some days.
 
@@ -187,8 +174,10 @@ class Task(Record):
     whenever the person is around that day.
 
     ``headcount`` says how many people are needed: by weekday (``"sun"``),
-    else ``"default"``; a missing key means nobody. On a special day the
-    day type's own number (``"event"``) applies when it is higher.
+    else ``"default"``; a missing key means nobody. During an event, the
+    event can say its own number for a usual task (``Event.needs``).
+    Older files also had an "Event day" number (``"event"``): it is carried
+    over when they are read (``eventdays.py``).
     """
 
     id: str
@@ -316,7 +305,6 @@ class Catalog(Record):
         "skills": [Skill],
         "areas": [Area],
         "tasks": [Task],
-        "day_types": [DayType],
         "regulars": [Regular],
         "event_types": [EventType],
     }
@@ -324,9 +312,17 @@ class Catalog(Record):
     skills: List[Skill] = field(default_factory=list)
     areas: List[Area] = field(default_factory=list)
     tasks: List[Task] = field(default_factory=list)
-    day_types: List[DayType] = field(default_factory=list)
     regulars: List[Regular] = field(default_factory=list)
     event_types: List[EventType] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]):
+        """Also reads the "Event day" numbers of older files (see ``eventdays.py``)."""
+        # Imported here: eventdays works through demand, which imports this module.
+        from . import eventdays
+        if not eventdays.catalog_is_old(data):
+            return super().from_dict(data)
+        return eventdays.carry_over_catalog(super().from_dict(copy.deepcopy(data)))
 
 
 @dataclass
@@ -340,6 +336,14 @@ class ConfigTemplate(Record):
     areas: List[Area] = field(default_factory=list)
     tasks: List[Task] = field(default_factory=list)
     created: str = ""
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]):
+        """Also reads a template saved by an older program: its "Event day" numbers are dropped (see ``eventdays.py``)."""
+        from . import eventdays   # here, as in Catalog.from_dict
+        if not eventdays.tasks_are_old(data.get("tasks")):
+            return super().from_dict(data)
+        return eventdays.carry_over_template(super().from_dict(copy.deepcopy(data)))
 
 
 # --------------------------------------------------------------------------
@@ -580,7 +584,6 @@ class Event(Record):
     name: str
     start: str
     end: str
-    day_type: str = EVENT_DAY
     big: bool = False
     type_id: Optional[str] = None  # its EventType, if any
     tasks_on_main_rota: bool = True
@@ -697,7 +700,6 @@ class Month(Record):
     month: int
     areas: List[Area] = field(default_factory=list)
     tasks: List[Task] = field(default_factory=list)
-    day_types: Dict[str, str] = field(default_factory=dict)
     events: List[Event] = field(default_factory=list)
     markers: List[Marker] = field(default_factory=list)
     demand_overrides: Dict[str, Dict[str, int]] = field(default_factory=dict)
@@ -712,6 +714,21 @@ class Month(Record):
     """Versions handed out, oldest first."""
     mailed: Dict[str, int] = field(default_factory=dict)
     """Person id -> number of the version last e-mailed to them (0: a draft). No address is kept."""
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]):
+        """Also reads the "Event day" numbers and the kinds of day set by hand of
+        older files, carried over so that every day needs what it needed (see
+        ``eventdays.py``).
+
+        Read here, where the record is built, and not in ``store.MIGRATIONS``,
+        for the reasons ``Person.from_dict`` gives: a document does not change
+        until someone really saves it, and the dict given is never changed.
+        """
+        from . import eventdays   # here, as in Catalog.from_dict
+        if not eventdays.month_is_old(data):
+            return super().from_dict(data)
+        return eventdays.carry_over_month(super().from_dict(copy.deepcopy(data)), data)
 
     @staticmethod
     def make_id(year: int, month: int) -> str:
@@ -738,14 +755,9 @@ class Month(Record):
         return f"{calendar.month_name[self.month]} {self.year}"
 
     def day_type(self, iso: str) -> str:
-        """Special type of a day: set by hand, else by the first event covering it."""
-        chosen = self.day_types.get(iso)
-        if chosen is not None:
-            return chosen
-        for event in self.events:
-            if event.covers(iso):
-                return event.day_type
-        return NORMAL_DAY
+        """``"event"`` when an event of the month covers the day, else ``"normal"``:
+        the screens shade event days. It changes no number (see ``demand.py``)."""
+        return "event" if any(event.covers(iso) for event in self.events) else "normal"
 
     def find_assignment(self, task_id: str, iso: str, position: int) -> Optional[Assignment]:
         for assignment in self.assignments:

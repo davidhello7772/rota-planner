@@ -18,7 +18,6 @@ from .model import (
     Area,
     Assignment,
     Catalog,
-    DayType,
     Event,
     EventType,
     Marker,
@@ -85,35 +84,35 @@ TASKS: List[tuple] = [
     ("kitchen", "Lunch cook", "Lunch cook", "morning", "09:30", "13:30",
      "10:30–14:30 at weekends", 4, EVERY_DAY, "critical"),
     ("kitchen", "Lunch kitchen helper", "Kitchen helper", "morning", "09:45", "13:15",
-     "", 3.5, {"sat": 2, "sun": 2, "event": 2}, "normal"),
+     "", 3.5, {"sat": 2, "sun": 2}, "normal"),
     ("kitchen", "Lunch washing-up", "Kitchen helper", "afternoon", "14:15", "16:15",
-     "", 2, {"event": 1}, "optional"),
+     "", 2, {}, "optional"),
     ("kitchen", "Supper cook", "Supper cook", "afternoon", "15:45", "18:45",
      "15:15–18:45 during events", 3, EVERY_DAY, "critical"),
     ("kitchen", "Supper kitchen helper", "Kitchen helper", "afternoon", "15:45", "18:45",
      "", 3, EVERY_DAY, "normal"),
     ("kitchen", "Supper washing-up", "Kitchen helper", "evening", "18:45", "20:15",
-     "", 1.5, {"event": 1}, "optional"),
+     "", 1.5, {}, "optional"),
     ("dining", "Breakfast attendant", "Dining room", "morning", "06:45", "08:45",
-     "", 2, {"event": 1}, "normal"),
+     "", 2, {}, "normal"),
     ("dining", "After breakfast: clear & clean", "Dining room", "morning", "08:45", "10:15",
-     "", 1.5, {"sat": 1, "sun": 1, "event": 1}, "normal"),
+     "", 1.5, {"sat": 1, "sun": 1}, "normal"),
     ("dining", "Morning break", "Refreshments", "morning", "", "",
-     "See the event timetable", 1.5, {"event": 2}, "normal"),
+     "See the event timetable", 1.5, {}, "normal"),
     ("dining", "Lay the tables", "Dining room", "morning", "11:45", "12:45",
-     "", 1, {"event": 1}, "optional"),
+     "", 1, {}, "optional"),
     ("dining", "Serving", "Dining room", "morning", "12:45", "13:15",
-     "", 0.5, {"event": 1}, "optional"),
+     "", 0.5, {}, "optional"),
     ("dining", "After lunch: clear & clean", "Dining room", "afternoon", "14:15", "15:45",
-     "", 1.5, {"sat": 1, "sun": 1, "event": 1}, "normal"),
+     "", 1.5, {"sat": 1, "sun": 1}, "normal"),
     ("dining", "After supper: clear & clean", "Dining room", "evening", "18:45", "19:45",
-     "", 1, {"default": 1, "event": 2}, "normal"),
+     "", 1, {"default": 1}, "normal"),
     ("dining", "Breakfast set-up", "Breakfast set-up", "evening", "20:15", "21:15",
      "", 1, EVERY_DAY, "normal"),
     ("refreshment", "Welcome drinks", "Refreshments", "morning", "08:30", "09:45",
      "", 1.25, {}, "optional"),
     ("refreshment", "Evening drinks", "Refreshments", "evening", "", "",
-     "See the event timetable", 2, {"event": 1}, "optional"),
+     "See the event timetable", 2, {}, "optional"),
     ("cafe", "Cafe morning shift", "Cafe shift", "morning", "10:30", "13:30",
      "", 3, {"sun": 7}, "normal"),
     ("cafe", "Cafe lunch shift", "Cafe shift", "afternoon", "12:15", "13:45",
@@ -133,19 +132,19 @@ TASKS: List[tuple] = [
     ("desk", "Front desk – afternoon", "Front desk", "afternoon", "14:00", "17:00",
      "", 3, EVERY_DAY, "critical"),
     ("desk", "Front desk – evening", "Front desk", "evening", "17:15", "19:15",
-     "", 2, {"event": 1}, "normal"),
+     "", 2, {}, "normal"),
     ("desk", "Stewards – early afternoon", "Steward", "afternoon", "14:00", "15:30",
-     "", 1.5, {"sun": 1, "event": 1}, "normal"),
+     "", 1.5, {"sun": 1}, "normal"),
     ("desk", "Stewards – late afternoon", "Steward", "afternoon", "15:30", "17:00",
-     "", 1.5, {"sun": 1, "event": 1}, "normal"),
+     "", 1.5, {"sun": 1}, "normal"),
     ("desk", "Stewards – evening", "Steward", "evening", "17:15", "19:15",
-     "", 2, {"event": 1}, "optional"),
+     "", 2, {}, "optional"),
     ("desk", "Meet and greet", "Steward", "morning", "08:30", "09:30",
      "", 1, {"wed": 1}, "normal"),
     ("desk", "Front desk – evening class", "Front desk – evening class", "evening", "19:15", "21:15",
      "", 2, {"tue": 2, "wed": 1}, "normal"),
     ("desk", "Event registration", "Event registration", "evening", "", "",
-     "See the event timetable", 2, {"event": 1}, "normal"),
+     "See the event timetable", 2, {}, "normal"),
     ("housekeeping", "Accessible toilet", "Housekeeping", "anytime", "", "",
      "", 0.5, EVERY_DAY, "normal"),
     ("housekeeping", "Front entrance & hall", "Housekeeping", "morning", "", "",
@@ -169,6 +168,27 @@ TASKS: List[tuple] = [
     ("night", "Closing round", "Closing round", "evening", "21:30", "22:00",
      "", 0.5, EVERY_DAY, "critical"),
 ]
+
+# Usual tasks the events need (more of, or only then): the people a day each
+# event asks of them, by task name (``EventType.needs``, ``Event.needs``).
+DURING_EVENTS: Dict[str, int] = {
+    "Lunch kitchen helper": 2,
+    "Lunch washing-up": 1,
+    "Supper washing-up": 1,
+    "Breakfast attendant": 1,
+    "After breakfast: clear & clean": 1,
+    "Morning break": 2,
+    "Lay the tables": 1,
+    "Serving": 1,
+    "After lunch: clear & clean": 1,
+    "After supper: clear & clean": 2,
+    "Evening drinks": 1,
+    "Front desk – evening": 1,
+    "Stewards – early afternoon": 1,
+    "Stewards – late afternoon": 1,
+    "Stewards – evening": 1,
+    "Event registration": 1,
+}
 
 # Tasks that usually have a regular person on given weekdays.
 REGULAR_TASKS = (
@@ -253,7 +273,6 @@ def build_catalog() -> Catalog:
         skills=skills,
         areas=areas,
         tasks=tasks,
-        day_types=[DayType(id="event", name="Event day")],
         event_types=EVENT_TYPES,
     )
 
@@ -268,13 +287,18 @@ def _event_task(set_id: str, area: str, name: str, start: str, end: str, people:
                 piece_of=f"{set_id}-{_slug(name)}-times" if piece else None)
 
 
+def _during_events() -> Dict[str, int]:
+    """``DURING_EVENTS`` by task id: what every event (of a type or not) asks of those tasks."""
+    return {f"task-{_slug(name)}": count for name, count in DURING_EVENTS.items()}
+
+
 # Kinds of event, with the tasks they need on top of the usual ones, and the
 # usual tasks that need another number of people during them (0: not needed).
 EVENT_TYPES = [
     EventType(id="type-retreat", name="Retreat", tasks_on_main_rota=True, tasks=[
         _event_task("type-retreat", "refreshment", "Hot chocolate", "20:30", "21:15", 2, "first"),
         _event_task("type-retreat", "desk", "Retreat registration", "16:00", "19:00", 1, "first"),
-    ], needs={"task-supper-kitchen-helper": 2}),
+    ], needs={**_during_events(), "task-supper-kitchen-helper": 2}),
     EventType(id="type-festival", name="Festival", big=True, tasks_on_main_rota=False, tasks=[
         # One task in two times: busier first thing, quieter later.
         _event_task("type-festival", "desk", "Registration desk", "08:00", "10:00", 3, "all", piece=1),
@@ -282,7 +306,7 @@ EVENT_TYPES = [
         _event_task("type-festival", "hosting", "Car park stewards", "08:30", "10:30", 2, "all"),
         _event_task("type-festival", "shop", "Market stall", "12:30", "14:30", 2, "not_first"),
         _event_task("type-festival", "housekeeping", "Final clean-up", "", "", 4, "last"),
-    ], needs={"task-lunch-cook": 2, "task-cafe-lunch-shift": 0}),  # the market stall feeds the visitors
+    ], needs={**_during_events(), "task-lunch-cook": 2, "task-cafe-lunch-shift": 0}),  # the market stall feeds the visitors
 ]
 
 
@@ -410,7 +434,7 @@ def demo_month(catalog: Catalog, people: List[Person], settings: Settings, rng: 
     month = create_month(catalog, DEMO_YEAR, DEMO_MONTH)
     month.events = [
         Event(id="event-mini-break", name="Weekend retreat", start="2026-12-11", end="2026-12-13", type_id="type-retreat"),
-        Event(id="event-open-day", name="Open day", start="2026-12-19", end="2026-12-19"),
+        Event(id="event-open-day", name="Open day", start="2026-12-19", end="2026-12-19", needs=_during_events()),
         Event(id="event-winter", name="Winter festival", start="2026-12-24", end="2026-12-27", big=True,
               type_id="type-festival"),
         Event(id="event-new-year", name="New Year retreat", start="2026-12-30", end="2027-01-02", big=True,

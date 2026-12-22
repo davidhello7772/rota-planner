@@ -15,8 +15,8 @@ copy becomes:
   to print it on the main rota);
 - a usual task, into an event or a type: exactly what "Start from" makes of it
   (``editing.starting_point``): needed on every day of the event, with the
-  most people the task ever asks for; its parts of the day are kept when it
-  has no clock times;
+  number the event says for the task, else the most people it ever asks for on a
+  weekday; its parts of the day are kept when it has no clock times;
 - from an event to another event, or from a type to another type: the same
   task with all its times, as an event gets the tasks of its type
   (``month_setup.add_type_tasks``): new ids, a fresh ``piece_of``.
@@ -79,6 +79,11 @@ class Place:
             if self.event_type is None:
                 raise ValueError("Unknown type of event: it may have been removed. Close this window and open it again.")
             self.config = editing._TypeTasks(catalog, self.event_type)  # noqa: SLF001 — a type seen as a configuration
+
+    @property
+    def needs(self) -> Dict[str, int]:
+        """What this event (or type) says for the usual tasks ({} for the usual tasks)."""
+        return demand.event_needs(self.event if self.event is not None else self.event_type)
 
     # -- words -------------------------------------------------------------
 
@@ -147,11 +152,12 @@ def as_usual(pieces: Sequence[Task]) -> List[Task]:
     return made
 
 
-def start_fields(pieces: Sequence[Task], catalog: Catalog, config: TaskConfig) -> Json:
+def start_fields(pieces: Sequence[Task], catalog: Catalog, config: TaskConfig,
+                 needs: Optional[Dict[str, int]] = None) -> Json:
     """The fields of a new task of an event or of a type made from a usual task, as
     "Start from" fills its form (``editing.starting_point``); a task without clock
     times keeps its parts of the day (the form would make it "any time")."""
-    fields = editing.starting_point(list(pieces), [a.id for a in config.areas], [s.id for s in catalog.skills])
+    fields = editing.starting_point(list(pieces), [a.id for a in config.areas], [s.id for s in catalog.skills], needs)
     fields["area_id"] = pieces[0].area_id  # checked by the copy itself (an archived area may come back)
     if len(pieces) == 1 and not (pieces[0].start and pieces[0].end):
         fields["periods"] = list(pieces[0].periods)
@@ -199,7 +205,7 @@ def _put(place: Place, source: Place, pieces: Sequence[Task], fresh: Any) -> Lis
         place.config.tasks.extend(made)
         return made
     if source.kind == "usual":  # as "Start from" makes it
-        fields = start_fields(pieces, place.catalog, place.config)
+        fields = start_fields(pieces, place.catalog, place.config, place.needs)
         if place.event is not None:
             return month_setup.save_event_task(place.month, place.catalog, {**fields, "event_id": place.event.id})
         return editing.save_event_task(place.config, place.catalog, fields)
@@ -324,7 +330,10 @@ def _line(place: Place, pieces: Sequence[Task]) -> str:
     """The line under a task's name: its times and people."""
     if place.kind == "usual":
         first = pieces[0]
-        return f"{first.time_text() or 'Any time'} · {_people(demand.usual_need(first)['text'])}"
+        items = place.month.events if place.month is not None else place.catalog.event_types
+        only = month_setup.during_events(first, items)["card"]  # "Only during events", or None
+        need = _people(demand.usual_need(first, items)["text"])
+        return f"{first.time_text() or 'Any time'} · {f'{only}: {need}' if only else need}"
     if len(pieces) > 1:
         return month_setup.times_text(pieces)
     return f"{pieces[0].time_text() or 'Any time'} · {demand.people_text(demand.most_people(pieces[0]))}"
@@ -339,8 +348,8 @@ def _becomes(source: Place, dest: Place) -> str:
     if source.kind != "usual":
         return "A copy here is the same task, with all its times." + same
     days = "every day of the event" if dest.event is not None else f"every day of each new “{dest.event_type.name}”"
-    return (f"A copy here is needed on {days}, with the most people the task ever asks for: "
-            "change it in its form." + same)
+    return (f"A copy here is needed on {days}, with the number {dest.words} says for the task, or else the most "
+            "people it asks for on a weekday: change it in its form." + same)
 
 
 def _move_text(source: Place) -> str:

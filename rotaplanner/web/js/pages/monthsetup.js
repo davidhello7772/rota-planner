@@ -136,26 +136,18 @@ function editMarker(marker, defaults = {}) {
 function editDay(day) {
   const setup = state.session.monthSetup;
   const covering = (item) => item.start <= day.date && day.date <= item.end;
-  const kind = segmented([{ value: '', label: 'Automatic' }, { value: 'normal', label: 'Usual day' }, { value: 'event', label: 'Event day' }],
-    day.set_by_hand ? day.day_type : '', { label: 'Kind of day' });
-  const save = async () => {
-    await changeMonth('daytype', { date: day.date, day_type: kind.getValue() || null }, undefined);
-    dialog.close();
-  };
-  const dialog = openDialog({ changes: true,
+  const dialog = openDialog({
     title: formatDate(day.date),
     subtitle: `${day.shifts} shifts · ${formatHours(day.hours)} of work · ${day.filled} filled`,
     body: [
-      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'This day is'), kind,
-        h('span', { class: 'field-hint' }, 'Automatic: an event day when an event covers it.')),
       h('h3', { class: 'form-section' }, 'On this day'),
       h('ul', { class: 'day-items' },
         setup.events.filter(covering).map((e) => h('li', {}, h('button', { class: 'link', type: 'button', onclick: () => { dialog.close(); openEventSettings(e.id); } }, `Event: ${e.name}`))),
         setup.markers.filter(covering).map((m) => h('li', {}, h('button', { class: 'link', type: 'button', onclick: () => { dialog.close(); editMarker(m); } }, `${KINDS.find((k) => k.value === m.kind).label}: ${m.label}`)))),
       h('div', { class: 'card-actions' },
         changes(h('button', { class: 'btn small', type: 'button', onclick: () => { dialog.close(); openEventSettings(null, { start: day.date }); } }, 'Add an event…')),
-        h('button', { class: 'btn small', type: 'button', onclick: () => { dialog.close(); editMarker(null, { kind: 'closed', date: day.date }); } }, 'Close this day…'),
-        h('button', { class: 'btn small', type: 'button', onclick: () => { dialog.close(); editMarker(null, { kind: 'note', date: day.date }); } }, 'Add a note…'),
+        changes(h('button', { class: 'btn small', type: 'button', onclick: () => { dialog.close(); editMarker(null, { kind: 'closed', date: day.date }); } }, 'Close this day…')),
+        changes(h('button', { class: 'btn small', type: 'button', onclick: () => { dialog.close(); editMarker(null, { kind: 'note', date: day.date }); } }, 'Add a note…')),
         h('button', { class: 'btn small', type: 'button', onclick: () => {
           dialog.close();
           setUi({ view: 'day' });
@@ -163,8 +155,7 @@ function editDay(day) {
           window.location.hash = '#/build';
         } }, 'See this day on the rota')),
     ],
-    actions: [h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'),
-      h('button', { class: 'btn primary', type: 'button', onclick: save }, 'Save')],
+    actions: [h('span', { class: 'spacer' }), h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Close')],
   });
 }
 
@@ -185,7 +176,7 @@ function calendar(setup) {
         setup.markers.some((m) => m.kind === 'closed' && !m.area_ids.length && m.start <= day.date && day.date <= m.end) && 'closed'],
       onclick: () => editDay(day), 'aria-label': `${formatDate(day.date)}, ${day.shifts} shifts`,
     },
-    h('span', { class: 'cal-num' }, day.day, day.set_by_hand ? h('span', { class: 'faint', title: 'Kind of day set by hand' }, ' ✎') : null),
+    h('span', { class: 'cal-num' }, day.day),
     h('span', { class: 'cal-items' }, itemsOn(day.date)),
     h('span', { class: 'cal-load' },
       h('span', { class: 'cal-bar' }, h('span', { style: { width: `${Math.round((day.hours / maxHours) * 100)}%` } })),
