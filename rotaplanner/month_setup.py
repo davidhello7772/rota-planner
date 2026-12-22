@@ -434,6 +434,49 @@ def _same_name(a: str, b: str) -> bool:
     return a.lower() == b.lower()
 
 
+def shared_lines(tasks: Sequence[Task], needed: Callable[[Task], Iterable[str]],
+                 same: Optional[Callable[[Task], Any]] = None) -> Dict[str, str]:
+    """The same task of several events on one line: ``{task id: id of the task
+    whose line it is drawn on}`` (its own id when it has a line of its own), for
+    the tasks of one area in their order. Hot chocolate on the first day of each
+    of two retreats is one line on the printed main rota and on the rota to fill,
+    though each event owns its own copy.
+
+    ``needed(task)``: the days (ISO) the task has places. Only tasks of events
+    join (not an archived one), and only tasks of different events, with the same
+    name (``_same_name``); a task with times never joins one without.
+    A task cut into several times joins time by time, another cut task only (the
+    same name and the same time); a task in one time joins another in one time,
+    whatever its time (the screens write the other time in the day's box). A task
+    joins the first line of its name where none of its days is taken yet, else
+    the next one, else starts a line. ``same(task)``: anything else two tasks
+    must share to join (on the printed main rota or not, for the screen).
+    """
+    def alike(a: Task, b: Task) -> bool:
+        cut = a.piece_of is not None
+        return (_same_name(a.name, b.name) and cut == (b.piece_of is not None)
+                and (not cut or a.time_text() == b.time_text())
+                and bool(a.time_text()) == bool(b.time_text())
+                and (same is None or same(a) == same(b)))
+
+    lines: List[Tuple[Task, Set[str], Set[str]]] = []  # the line's first task, its events, the days taken
+    out: Dict[str, str] = {}
+    for task in tasks:
+        out[task.id] = task.id
+        if task.event_id is None or task.archived:
+            continue
+        days = set(needed(task))
+        line = next((line for line in lines
+                     if alike(line[0], task) and task.event_id not in line[1] and not days & line[2]), None)
+        if line is None:
+            lines.append((task, {task.event_id}, days))
+            continue
+        line[1].add(task.event_id)
+        line[2].update(days)
+        out[task.id] = line[0].id
+    return out
+
+
 def type_from_event(month: Month, event_id: str, name: str, type_id: Optional[str] = None) -> EventType:
     """An event type whose tasks are those of this event."""
     name = " ".join(str(name or "").split())[:80]

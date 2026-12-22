@@ -474,6 +474,10 @@ button.event-tag:hover { text-decoration: underline; }
 .grid tr.event-only .task-label { background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--accent-weak) 6px 8px); }
 .grid tr.event-only .task-name { font-style: italic; }
 .event-only-note { font-weight: 400; color: var(--text-3); }
+/* The same task of several events on one line: each event's name under the task's, wrapping */
+.event-tags { display: flex; flex-wrap: wrap; column-gap: var(--space-2); font-size: var(--fs-xs); line-height: 1.4; }
+.event-tags > * { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.no-times .event-tags { display: none; }
 /* A place with a note: a small pen after the name */
 .chip.noted .t-short::after, .chip.noted .t-full::after { content: " ✎"; color: var(--accent); }
 .picker-note { display: flex; flex-direction: column; gap: 2px; padding: 0 var(--space-3) var(--space-2); font-size: var(--fs-xs); }

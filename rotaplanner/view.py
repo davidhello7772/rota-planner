@@ -166,6 +166,8 @@ def month_view(
                 "usual_from": during[0].name if during else None,
                 "slots": slots,
             }
+    lines = _shared_lines(month, schedule.dates, cells)
+    line_needs = _line_needs(month, lines)
     summary = checks.summarize(schedule, statuses).to_dict()
     summary["wanted"] = wanted_open
     # The weeks (Monday to Sunday) the month touches; each day says which is its own.
@@ -188,7 +190,9 @@ def month_view(
                 "manager": area.manager,
                 "color": area.color,
                 "tasks": [
-                    _task_json(task, skill_names, month, catalog) for task in month.tasks if task.area_id == area.id
+                    {**_task_json(task, skill_names, month, catalog), "line": lines[task.id],
+                     **({"line_need": line_needs[task.id]} if task.id in line_needs else {})}
+                    for task in month.tasks if task.area_id == area.id
                 ],
             }
             for area in month.areas
@@ -201,6 +205,47 @@ def month_view(
         "proposals": [p.to_dict() for p in proposals],
         "origin_legend": month_setup.ORIGIN_LEGEND,   # the words of the marks after an event's tasks (Event view)
     }
+
+
+def _shared_lines(month: Month, dates: List[str], cells: Dict[str, Json]) -> Dict[str, str]:
+    """The line each task is drawn on in the rota to fill (``month_setup.shared_lines``,
+    area by area; a task kept off the printed main rota never joins one printed).
+    A day a task brings to the line of a task at another time gets ``"line_time"``:
+    its time, to write in the box (a time changed for that day says it already)."""
+    lines: Dict[str, str] = {}
+    for area in month.areas:
+        tasks = [task for task in month.tasks if task.area_id == area.id]
+        lines.update(month_setup.shared_lines(
+            tasks, lambda task: (iso for iso in dates if cells.get(f"{task.id}|{iso}", {}).get("slots")),
+            same=month.on_main_rota))
+    by_id = {task.id: task for task in month.tasks}
+    for task in month.tasks:
+        head = by_id[lines.get(task.id, task.id)]
+        if head is task or task.time_text() == head.time_text():
+            continue
+        for iso in dates:
+            cell = cells.get(f"{task.id}|{iso}")
+            if cell is not None and not cell["time"]:
+                cell["line_time"] = task.time_text()
+    return lines
+
+
+def _line_needs(month: Month, lines: Dict[str, str]) -> Dict[str, Json]:
+    """For the first task of each line several events share: how many people the
+    line needs, as shown by its name (``{"text": "2–3", "title": "Weekend retreat:
+    3 people. New Year retreat: 2 people."}``), since each event has its own number."""
+    events = {event.id: event.name.rstrip(". ") for event in month.events}
+    joined: Dict[str, List[Task]] = defaultdict(list)
+    for task in month.tasks:
+        joined[lines.get(task.id, task.id)].append(task)
+    needs: Dict[str, Json] = {}
+    for head, tasks in joined.items():
+        if len(tasks) > 1:
+            counts = [demand.most_people(task) for task in tasks]
+            needs[head] = {"text": demand.range_text(counts), "title": " ".join(
+                f"{events.get(task.event_id or '', 'An event')}: {demand.people_text(count)}."
+                for task, count in zip(tasks, counts))}
+    return needs
 
 
 def _day_json(month: Month, iso: str, stats: Counter, week: int) -> Json:

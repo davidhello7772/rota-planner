@@ -274,6 +274,32 @@ class ViewTest(unittest.TestCase):
         self.assertIsNotNone(cut[0]["pieces"])
         self.assertEqual(cut[0]["pieces"], cut[1]["pieces"])
 
+    def test_the_same_task_of_several_events_is_one_line_on_the_rota_to_fill(self):
+        month = h.month()
+        tasks = {}
+        for name, start, end, time, on_rota in (("Retreat", "2026-12-11", "2026-12-13", ("20:30", "21:00"), True),
+                                                 ("Course", "2026-12-18", "2026-12-19", ("16:00", "16:30"), True),
+                                                 ("Quiet days", "2026-12-26", "2026-12-27", ("20:30", "21:00"), False)):
+            event = month_setup.save_event(month, {"name": name, "start": start, "end": end})
+            tasks[name] = month_setup.save_event_task(month, h.catalog(), {
+                "event_id": event.id, "name": "Hot chocolate", "area_id": "kitchen", "start": time[0], "end": time[1],
+                "event_days": "first", "on_month_rota": on_rota})[0].id
+        result = view.month_view(month, h.catalog(), h.people(), Settings())
+        line = {t["id"]: t["line"] for a in result["areas"] for t in a["tasks"]}
+        self.assertEqual(line["lunch"], "lunch")  # alone: its own line
+        self.assertEqual(line[tasks["Retreat"]], tasks["Retreat"])
+        self.assertEqual(line[tasks["Course"]], tasks["Retreat"])
+        self.assertEqual(line[tasks["Quiet days"]], tasks["Quiet days"])  # not printed: never on a printed line
+        need = {t["id"]: t.get("line_need") for a in result["areas"] for t in a["tasks"]}
+        self.assertEqual(need[tasks["Retreat"]], {"text": "1", "title": "Retreat: 1 person. Course: 1 person."})
+        self.assertIsNone(need[tasks["Course"]])
+        self.assertIsNone(need["lunch"])
+        cells = result["cells"]
+        self.assertEqual(cells[f"{tasks['Course']}|2026-12-18"]["line_time"], "16:00–16:30")
+        self.assertIsNone(cells[f"{tasks['Course']}|2026-12-18"]["time"])  # not a time changed for the day
+        self.assertNotIn("line_time", cells[f"{tasks['Retreat']}|2026-12-11"])
+        self.assertNotIn("line_time", cells[f"{tasks['Quiet days']}|2026-12-26"])
+
 
 class StoreTest(unittest.TestCase):
     def test_round_trip_backup_and_guards(self):

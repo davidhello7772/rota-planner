@@ -7,11 +7,12 @@ with the styles inside (a stand-alone file, turned into PDF).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+from .. import month_setup
 from ..model import PrintTemplate, parse_date
 from . import versions
 from .html import Markup, el, join
@@ -118,26 +119,24 @@ def month_rota_rows(rows: List[Row], event_tasks: str = "events") -> List[Row]:
     """Rows for the monthly rota and weekly sheets: tasks of events as
     ``event_tasks`` says ("events": as each event decides, "all", "none"), and
     the same event task for several events (hot chocolate on the first day of
-    each retreat) sharing one row."""
-    out: List[Row] = []
-    shared = {}
-    for row in rows:
-        task = row.task
-        if task.event_id is not None and (event_tasks == "none" or (event_tasks == "events" and not row.on_main_rota)):
+    each retreat) sharing one row (``month_setup.shared_lines``). A day of a
+    task joined at another time than the row's shows that time in its box."""
+    kept = [row for row in rows if row.task.event_id is None
+            or not (event_tasks == "none" or (event_tasks == "events" and not row.on_main_rota))]
+    by_id = {row.task.id: row for row in kept}
+    line = month_setup.shared_lines([row.task for row in kept],
+                                    lambda task: (iso for iso, cell in by_id[task.id].cells.items() if cell.places))
+    out: Dict[str, Row] = {}
+    for row in kept:
+        first = out.get(line[row.task.id])
+        if first is None:
+            out[row.task.id] = Row(row.task, dict(row.cells), row.on_main_rota)
             continue
-        if task.event_id is None:
-            out.append(row)
-            continue
-        key = (task.name.lower(), task.time_text())
-        first = shared.get(key)
-        needed = {iso for iso, cell in row.cells.items() if cell.places}
-        if first is not None and not needed & {iso for iso, cell in first.cells.items() if cell.places}:
-            first.cells = {**first.cells, **{iso: row.cells[iso] for iso in needed}}
-            continue
-        row = Row(task, dict(row.cells), row.on_main_rota)
-        shared.setdefault(key, row)
-        out.append(row)
-    return out
+        other = row.task.time_text() if row.task.time_text() != first.task.time_text() else ""
+        for iso, cell in row.cells.items():
+            if cell.places:  # a time changed for the day wins
+                first.cells[iso] = replace(cell, time=cell.time or other) if other else cell
+    return list(out.values())
 
 
 def _lanes(spans: Sequence[Span], dates: List[str]) -> List[List[Tuple[Span, int, int]]]:

@@ -491,6 +491,64 @@ class EventTasksTest(unittest.TestCase):
         self.assertEqual(task.periods, ["afternoon"])
 
 
+class SharedLinesTest(unittest.TestCase):
+    """The same task of several events on one line (``month_setup.shared_lines``)."""
+
+    def task(self, task_id, event_id, days, name="Hot chocolate", start="20:30", end="21:00", piece_of=None):
+        self.days[task_id] = days
+        return Task(task_id, "kitchen", name, start=start, end=end, event_id=event_id, piece_of=piece_of)
+
+    def setUp(self):
+        self.days = {}
+
+    def lines(self, tasks, same=None):
+        return month_setup.shared_lines(tasks, lambda task: self.days[task.id], same)
+
+    def test_the_same_name_at_another_time_joins(self):
+        tasks = [Task("lunch", "kitchen", "Lunch cook"),
+                 self.task("a", "retreat", ["2026-12-11"]),
+                 self.task("b", "course", ["2026-12-18"], name="HOT CHOCOLATE", start="16:00", end="16:30")]
+        self.assertEqual(self.lines(tasks), {"lunch": "lunch", "a": "a", "b": "a"})
+
+    def test_only_tasks_of_different_events_join(self):
+        tasks = [self.task("a", "retreat", ["2026-12-11"]), self.task("b", "retreat", ["2026-12-12"]),
+                 Task("c", "kitchen", "Hot chocolate", start="20:30", end="21:00")]  # a usual task never joins
+        self.assertEqual(self.lines(tasks), {"a": "a", "b": "b", "c": "c"})
+
+    def test_three_events_on_one_line(self):
+        tasks = [self.task("a", "retreat", ["2026-12-11"]), self.task("b", "course", ["2026-12-18"]),
+                 self.task("c", "silence", ["2026-12-26"])]
+        self.assertEqual(self.lines(tasks), {"a": "a", "b": "a", "c": "a"})
+
+    def test_two_events_on_the_same_day_make_a_second_line_others_can_join(self):
+        tasks = [self.task("a", "retreat", ["2026-12-11", "2026-12-12"]),
+                 self.task("b", "course", ["2026-12-12"]),       # the 12th is taken: a line of its own
+                 self.task("c", "silence", ["2026-12-11"]),      # the 11th too: the second line
+                 self.task("d", "family", ["2026-12-20"])]       # free on the first line: joins it
+        self.assertEqual(self.lines(tasks), {"a": "a", "b": "b", "c": "b", "d": "a"})
+
+    def test_an_archived_task_and_one_without_times_stay_on_their_own_line(self):
+        gone = self.task("a", "retreat", [])
+        gone.archived = True
+        tasks = [gone, self.task("b", "course", ["2026-12-18"]),
+                 self.task("c", "silence", ["2026-12-26"], start="", end=""),   # no set time: never under a time
+                 self.task("d", "family", ["2026-12-28"])]
+        self.assertEqual(self.lines(tasks), {"a": "a", "b": "b", "c": "c", "d": "b"})
+
+    def test_a_task_in_several_times_joins_time_by_time(self):
+        tasks = [self.task("a1", "retreat", ["2026-12-11"], name="Registration", start="14:00", end="17:00", piece_of="g1"),
+                 self.task("a2", "retreat", ["2026-12-11"], name="Registration", start="17:00", end="19:00", piece_of="g1"),
+                 self.task("b1", "course", ["2026-12-18"], name="Registration", start="14:00", end="17:00", piece_of="g2"),
+                 self.task("b2", "course", ["2026-12-18"], name="Registration", start="17:00", end="19:00", piece_of="g2"),
+                 self.task("c", "silence", ["2026-12-26"], name="Registration", start="14:00", end="17:00")]
+        self.assertEqual(self.lines(tasks), {"a1": "a1", "a2": "a2", "b1": "a1", "b2": "a2", "c": "c"})
+
+    def test_what_must_also_be_the_same(self):
+        tasks = [self.task("a", "retreat", ["2026-12-11"]), self.task("b", "course", ["2026-12-18"])]
+        printed = {"a": True, "b": False}
+        self.assertEqual(self.lines(tasks, same=lambda task: printed[task.id]), {"a": "a", "b": "b"})
+
+
 class OlderFilesTest(unittest.TestCase):
     def test_format_2_asked_each_task_whether_it_was_on_the_monthly_rota(self):
         from rotaplanner.model import Month

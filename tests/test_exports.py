@@ -2,7 +2,7 @@ import io
 import unittest
 from datetime import date
 
-from rotaplanner import month_setup
+from rotaplanner import month_setup, months
 from rotaplanner.exporters import documents, personal, versions, xlsx_rota
 from rotaplanner.exporters.sheet import GUEST, OPEN, PERSON, WANTED, build_sheet
 from rotaplanner.model import Assignment, Person, PrintTemplate, Settings
@@ -170,6 +170,37 @@ class PrintedTest(unittest.TestCase):
         self.assertEqual(monthly.count('<th class="task piece">'), 2)
         for time in self.TIMES:
             self.assertEqual(monthly.count(time), 1)
+
+    def two_hot_chocolates(self):
+        """Hot chocolate on the first day of two events: 20:30 at the retreat, 16:00 at the course."""
+        retreat = month_setup.save_event(self.month, {"name": "Retreat", "start": "2026-12-11", "end": "2026-12-13"})
+        course = month_setup.save_event(self.month, {"name": "Course", "start": "2026-12-18", "end": "2026-12-19"})
+        for event, start, end in ((retreat, "20:30", "21:00"), (course, "16:00", "16:30")):
+            month_setup.save_event_task(self.month, self.catalog, {"event_id": event.id, "name": "Hot chocolate",
+                                                                   "area_id": "kitchen", "start": start, "end": end,
+                                                                   "event_days": "first"})
+
+    def test_the_same_task_at_another_time_for_two_events_shares_a_row(self):
+        self.two_hot_chocolates()
+        monthly = self.html(documents.monthly(self.sheet(), WHOLE))
+        self.assertEqual(monthly.count("<span>Hot chocolate</span>"), 1)
+        self.assertEqual(monthly.count("◷ 16:00–16:30"), 1)  # the course's time, in its day's box
+        self.assertNotIn("◷ 20:30", monthly)
+        weekly = self.html(documents.weekly(self.sheet(), area_ids=["kitchen"]))
+        week = next(part for part in weekly.split("<section") if "week of Monday 14 December" in part)
+        self.assertEqual(week.count("<span>Hot chocolate</span>"), 1)
+        self.assertIn("◷ 16:00–16:30", week)
+        page = Workbook(io.BytesIO(xlsx_rota.workbook(self.sheet(), "Draft"))).sheet("December 2026")
+        rows = [r for r in page.rows() if page.text(r, 2) == "Hot chocolate"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(page.text(rows[0], 3), "20:30–21:00")
+        self.assertTrue(page.text(rows[0], 5 + 17).startswith("◷ 16:00–16:30"))  # Friday 18
+        self.assertNotIn("◷", page.text(rows[0], 5 + 10))  # Friday 11: the row's own time
+        course = next(t for t in self.month.tasks if t.name == "Hot chocolate" and t.start == "16:00")
+        months.set_time(self.month, course.id, "2026-12-18", {"start": "17:00", "end": "17:30"})
+        monthly = self.html(documents.monthly(self.sheet(), WHOLE))
+        self.assertIn("◷ 17:00–17:30", monthly)  # a time changed for the day wins
+        self.assertNotIn("◷ 16:00–16:30", monthly)
 
     def test_a_filter_hiding_the_first_time_prints_the_name_on_the_next(self):
         course = self.cut()

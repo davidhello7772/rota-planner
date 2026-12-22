@@ -89,15 +89,31 @@ export function matchesFilter(cell, filter) {
 /** Is the task one of the event's own, in the Event view (`mode`: the grid's `eventMode`)? */
 const isOwn = (task, mode) => Boolean(mode && task.event_id === mode.event.id);
 
-/** Rows to show for an area, after the "empty rows" and open/highlighted filters.
+/** An area's lines: the same task of several events is one line (`task.line`, worked out by the
+ *  program), at the place of its first task; `{ task: the line's own task, tasks: all of them }`.
+ *  In the Event view (`mode`) every task has a line of its own. */
+function areaLines(area, mode) {
+  const lines = new Map();
+  for (const task of area.tasks) {
+    const id = mode ? task.id : task.line || task.id;
+    if (!lines.has(id)) lines.set(id, { task, tasks: [] });  // the line's own task comes first
+    lines.get(id).tasks.push(task);
+  }
+  return [...lines.values()];
+}
+
+/** Does this task's row pass the "empty rows", event-only and open/highlighted filters?
  *  In the Event view every task to fill is shown (or only the event's own, on request). */
-function visibleTasks(area, month, visible, ui, session, mode) {
-  return area.tasks.filter((task) => {
-    if (mode ? mode.ownOnly && !isOwn(task, mode) : !task.on_main_rota && ui.hideEventOnly) return false;  // on its event's rota only, hidden on request
-    const cells = visible.map((d) => month.cells[`${task.id}|${d.date}`]).filter(Boolean);
-    if (session.openOnly) return cells.some((c) => matchesFilter(c, session.openOnly));
-    return ui.showEmpty || cells.some((c) => c.slots.length || c.closed || c.adjusted);
-  });
+function taskShown(task, month, visible, ui, session, mode) {
+  if (mode ? mode.ownOnly && !isOwn(task, mode) : !task.on_main_rota && ui.hideEventOnly) return false;  // on its event's rota only, hidden on request
+  const cells = visible.map((d) => month.cells[`${task.id}|${d.date}`]).filter(Boolean);
+  if (session.openOnly) return cells.some((c) => matchesFilter(c, session.openOnly));
+  return ui.showEmpty || cells.some((c) => c.slots.length || c.closed || c.adjusted);
+}
+
+/** Lines to show for an area: a line shows when any of its tasks would. */
+function visibleLines(area, month, visible, ui, session, mode) {
+  return areaLines(area, mode).filter((line) => line.tasks.some((task) => taskShown(task, month, visible, ui, session, mode)));
 }
 
 /** How many people the task usually needs, after its name: "1", or "1–2" when it varies by weekday.
@@ -126,14 +142,17 @@ function editButton(task, text, label, cls) {
 
 /** A task's label: its name, need, event, Essential, time and hours. A task in several times
  *  starts with its time, kept when times are hidden: it is what tells its rows apart.
- *  `own`: one of the event's own tasks, in its Event view. */
-function taskLabel(task, own = false) {
+ *  `own`: one of the event's own tasks, in its Event view. `shared`: the tasks of a line of
+ *  several events (the same task for each), this one included: each event's name, together under the name. */
+function taskLabel(task, own = false, shared = []) {
   const critical = task.priority === 'critical';
-  const tagged = task.event && !own;
+  const tagged = task.event && !own && !shared.length;
   return h('th', { class: 'sticky task-label', scope: 'row', dataset: { task: task.id } },
     h('span', { class: 'task-name' },
       own ? editButton(task, task.name, `Change ${task.name}`, 'task-name-text') : h('span', { class: 'task-name-text' }, task.name),
-      own ? originMark(task) : null, needMark(task.need)),
+      own ? originMark(task) : null, needMark(shared.length ? task.line_need || task.need : task.need)),
+    shared.length ? h('span', { class: 'event-tags' }, shared.map((t) => eventTag(t, '', false)),
+      task.on_main_rota ? null : h('span', { class: 'event-only-note' }, 'not on printed rota')) : null,
     task.pieces
       ? h('span', { class: 'task-meta has-piece' },
         h('span', { class: 'piece-time' }, timeAndHours(task)),
@@ -170,22 +189,31 @@ function addRow(areaId, text, color, dayCount) {
     h('td', { colspan: dayCount }));
 }
 
-/** The event a task belongs to, under its name: a click opens that task's form. `after`: what follows it. */
-export function eventTag(task, after = ' · ') {
+/** The event a task belongs to, under its name: a click opens that task's form. `after`: what follows it.
+ *  `note`: say "not on printed rota" after it (a line of several events says it once, after them all). */
+export function eventTag(task, after = ' · ', note = true) {
   return h('button', { class: 'event-tag', type: 'button', dataset: { eventTask: task.id, eventOf: task.event_id },
     title: task.on_main_rota ? `A task of ${task.event}. Click to change it.`
       : `A task of ${task.event}: to fill here, but not printed on the main rota (only on the event’s printout). Click to change it.` },
-  task.event, task.on_main_rota ? null : h('span', { class: 'event-only-note' }, ' · not on printed rota'), after);
+  task.event, task.on_main_rota || !note ? null : h('span', { class: 'event-only-note' }, ' · not on printed rota'), after);
+}
+
+/** The cell a line shows on a day: that of its task with places that day, else of one closed or
+ *  changed for the day, else the line's own task's (where "Add" and "Not needed" go). */
+function lineCell(line, month, date) {
+  const cellOf = (t) => month.cells[`${t.id}|${date}`];
+  const needed = line.tasks.find((t) => cellOf(t)?.slots.length) || line.tasks.find((t) => !notNeeded(cellOf(t))) || line.task;
+  return { task: needed, cell: month.cells[`${needed.id}|${date}`] };
 }
 
 function areaRows(area, month, visible, ui, session, people, mode = null) {
-  const tasks = visibleTasks(area, month, visible, ui, session, mode);
-  if (!tasks.length) return [];
+  const lines = visibleLines(area, month, visible, ui, session, mode);
+  if (!lines.length) return [];
   const collapsed = Boolean(ui.collapsed[area.id]);
 
   let required = 0;
   let filled = 0;
-  for (const task of tasks) {
+  for (const task of lines.flatMap((line) => line.tasks)) {
     for (const day of visible) {
       const cell = month.cells[`${task.id}|${day.date}`];
       if (!cell) continue;
@@ -208,26 +236,32 @@ function areaRows(area, month, visible, ui, session, people, mode = null) {
 
   let previous = null;
   let previousLabel = null;
-  for (const task of tasks) {
+  for (const line of lines) {
+    const { task } = line;
     const own = isOwn(task, mode);
     const follows = followsPiece(task, previous);
-    const label = follows ? pieceLabel(task, own) : taskLabel(task, own);
+    // Under the name of a joined line: the events with a day among those shown (all of them when none has).
+    const inView = line.tasks.filter((t) => visible.some((d) => !notNeeded(month.cells[`${t.id}|${d.date}`])));
+    const named = line.tasks.length > 1 ? (inView.length ? inView : line.tasks) : [];
+    const label = follows ? pieceLabel(task, own) : taskLabel(task, own, named);
     if (follows) previousLabel.classList.add('piece-joined');  // no line between the times of one task
     previous = task;
     previousLabel = label;
     // In its own Event view, an event's task needs no "not on the printed rota" stripes: the form says it.
     const row = h('tr', { class: [`area-${area.color}`, !task.on_main_rota && !own && 'event-only'] }, label);
     visible.forEach((day, i) => {
-      const cell = month.cells[`${task.id}|${day.date}`];
-      const td = h('td', { class: ['cell', day.weekend && 'weekend-col', cell?.closed && 'closed', cell?.time && 'retimed',
+      // The same task of several events: each day shows the task of the line needed that day.
+      const { task: shown, cell } = lineCell(line, month, day.date);
+      const time = cell?.time || cell?.line_time;  // another time that day (changed for it, or the other event's)
+      const td = h('td', { class: ['cell', day.weekend && 'weekend-col', cell?.closed && 'closed', time && 'retimed',
         mode && notNeeded(cell) && 'not-needed'] });
       const chips = cellChips(cell, {
-        taskId: task.id, date: day.date, week: day.week, col: i, priority: task.priority, showEmpty: ui.showEmpty,
+        taskId: shown.id, date: day.date, week: day.week, col: i, priority: shown.priority, showEmpty: ui.showEmpty,
         people: mode ? mode.peopleOf(day.date) || people : people, eligible: session.eligible, highlight: session.person,
       });
       if (chips.length) td.append(h('div', { class: 'stack' }, chips));
       // A day that needs another number than usual: no mark (its places show it), only the words on hover.
-      const title = [cell?.closed, cell?.need?.title, cell?.time && `Other time this day: ${cell.time}`].filter(Boolean);
+      const title = [shown !== task && `For ${shown.event}`, cell?.closed, cell?.need?.title, time && `Other time this day: ${time}`].filter(Boolean);
       if (!title.length && mode && notNeeded(cell)) title.push('Not needed this day');
       if (title.length) td.title = title.join('\n');
       row.append(td);
