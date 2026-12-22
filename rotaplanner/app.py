@@ -19,11 +19,14 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple, Union
 
-from . import availability, demand, editing, emails, mail, month_setup, months, people_import, report, solver, transfer, view
+from . import (
+    availability, demand, editing, emails, mail, month_setup, months, people_import, report, solver, taskcopy, transfer,
+    view,
+)
 from .exporters import documents, pdf, personal, sheet, versions, xlsx_rota
 from .history import AUTO, VERSION, History, Step, unpack
 from .model import (
-    EVENT_TASK_DAYS, EVENT_TASKS_PRINTED, FREQUENCIES, PRINT_SIZES, WEEKDAY_KEYS, Assignment, ConfigTemplate, Event,
+    EVENT_TASK_DAYS, EVENT_TASKS_PRINTED, FREQUENCIES, PRINT_SIZES, WEEKDAY_KEYS, Assignment, Catalog, ConfigTemplate, Event,
     Month, PrintTemplate, Task, day_text, new_id,
 )
 from .schedule import Schedule
@@ -828,11 +831,99 @@ class App:
         editing.order_type_tasks(self.catalog, str(body.get("type_id")), [str(i) for i in body.get("ids") or []])
         return self._save_setup(catalog=True)
 
+    # -- copy or move tasks between the usual tasks and events (or event types) --
+
+    @staticmethod
+    def _copy_request(body: Json) -> Tuple[str, str, Any, bool]:
+        """The body of "Copy or move tasks": ``{"from", "to", "ids", "move"}`` (see ``copy_tasks``)."""
+        return str(body.get("from") or ""), str(body.get("to") or ""), body.get("ids"), body.get("move") is True
+
+    def copy_tasks(self, month_id: str, body: Json) -> Json:
+        """Copy or move tasks of a month from one place to another, in one step.
+
+        Body: ``{"from": "usual" | <event id>, "to": "usual" | <event id>,
+        "ids": [<task id>, …], "move": true | false}`` (an id of any time of a task
+        in several times means the whole task).
+
+        Answers what ``month_setup`` answers (with ``missing_months``), and under
+        ``"copy"`` the report of ``taskcopy.copy_tasks``: ``{copied, move, from, to,
+        names, made, left_out: [{id, name, reason}], taken_off, text, notes}``;
+        ``text`` is the name of the step (what the message says, with Undo),
+        ``notes`` other sentences to show with it. An event over two months follows
+        in the other month; the other month's usual tasks are not changed (a note
+        says so). Nothing copied: 400, ``error`` saying why, the report under
+        ``"copy"``, and nothing changed.
+        """
+        source, dest, ids, move = self._copy_request(body)
+        done: List[Json] = []
+
+        def change(month: Month) -> bool:
+            done.append(taskcopy.copy_tasks(self.catalog, month, source, dest, ids, move))
+            return done[0]["copied"] > 0
+
+        since = self.history.top(month_id)
+        self._setup_change(month_id, change, label=lambda: done[0]["text"])
+        report = done[0]
+        if not report["copied"]:
+            raise ApiError(HTTPStatus.BAD_REQUEST, report["text"], copy=report)
+        events = [place for place in (source, dest) if place != taskcopy.USUAL]
+        result = self._after_linked_changes(month_id, [("events", e) for e in events], since)
+        if taskcopy.USUAL in (source, dest):
+            report["notes"] += self._other_months_note(month_id, events[0])
+        result["copy"] = report
+        return result
+
+    def _other_months_note(self, month_id: str, event_id: str) -> List[str]:
+        """An event that also runs in another month: tasks went to or from this month's
+        usual tasks, those of the other month did not change (a month owns its tasks)."""
+        event = self._item(month_id, "events", event_id)
+        if event is None:
+            return []
+        existing = set(self.store.list_months())
+        others = [m for m in month_setup.months_spanned(event.start, event.end) if m != month_id and m in existing]
+        if not others:
+            return []
+        titles = [self.month(m).title() for m in others]
+        where = titles[0] if len(titles) == 1 else f"{', '.join(titles[:-1])} and {titles[-1]}"
+        return [f"{event.name} also runs in {where}: the usual tasks there are not changed."]
+
+    def copy_setup_tasks(self, body: Json) -> Json:
+        """Copy or move tasks of the typical month between its usual tasks and the
+        event types (body as for ``copy_tasks``, with event type ids). Saved at once,
+        no undo, as every change there; if saving fails, the catalog is as before.
+
+        Answers what ``setup`` answers, with the report under ``"copy"`` (as
+        ``copy_tasks``). Nothing copied: 400, ``error`` saying why, the report under
+        ``"copy"``, and nothing changed.
+        """
+        source, dest, ids, move = self._copy_request(body)
+        before = self.catalog.to_dict()
+        try:
+            report = taskcopy.copy_tasks(self.catalog, None, source, dest, ids, move)
+            if report["copied"]:
+                self.store.save_catalog(self.catalog)
+        except Exception:
+            kept = Catalog.from_dict(before)
+            self.catalog.areas, self.catalog.tasks, self.catalog.event_types = kept.areas, kept.tasks, kept.event_types
+            raise
+        if not report["copied"]:
+            raise ApiError(HTTPStatus.BAD_REQUEST, report["text"], copy=report)
+        result = self.setup()
+        result["copy"] = report
+        return result
+
     def _after_linked_change(self, month_id: str, kind: str, item_id: str, since: Any) -> Json:
         """Spread a change to an event or closure; ``since`` is the step on top before
         it: a new one on top is the change, and keeps what the spread took off elsewhere."""
+        return self._after_linked_changes(month_id, [(kind, item_id)], since)
+
+    def _after_linked_changes(self, month_id: str, items: List[Tuple[str, str]], since: Any) -> Json:
+        """Spread a change to several events or closures (``(kind, id)``), made in one
+        step: what the spreads took off elsewhere is kept on that step, all together."""
         removed: Dict[str, List[Json]] = {}
-        missing = self._spread(month_id, kind, item_id, removed)
+        missing: List[Json] = []
+        for kind, item_id in items:
+            missing += [m for m in self._spread(month_id, kind, item_id, removed) if m not in missing]
         step = self.history.top(month_id)
         if removed and step is not None and step is not since:
             self.history.keep_removed(month_id, step.id, removed)
@@ -1388,6 +1479,14 @@ class App:
             groups += [{"kind": "event", "label": e.name, "tasks": entries(month_setup.event_tasks(target, e.id))}
                        for e in target.events if e.id != query.get("event")]
         return {"scope": scope, "groups": [g for g in groups if g["tasks"]]}
+
+    def copy_choices(self, query: Dict[str, str]) -> Json:
+        """What the window "Copy or move tasks" shows (``taskcopy.choices``), with
+        ``scope`` (a month's id, or ``typical``) and ``from`` (``usual``, or the id of
+        an event of that month / of an event type). Nothing is saved."""
+        scope = str(query.get("scope") or TYPICAL)
+        month = None if scope == TYPICAL else self.month(scope)
+        return {"scope": scope, **taskcopy.choices(self.catalog, month, query.get("from") or taskcopy.USUAL)}
 
     def duplicate_task(self, body: Json) -> Json:
         made = []

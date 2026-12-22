@@ -156,6 +156,13 @@ def drop_tasks(month: Month, task_ids: Set[str]) -> None:
     if not task_ids:
         return
     month.tasks = [t for t in month.tasks if t.id not in task_ids]
+    forget_tasks(month, task_ids)
+
+
+def forget_tasks(month: Month, task_ids: Set[str]) -> None:
+    """Forget what refers to these tasks in a month (they stay, archived, or are
+    removed by ``drop_tasks``): whoever was placed on them, their highlights,
+    their numbers and times typed for one day."""
     month.assignments = [a for a in month.assignments if a.task_id not in task_ids]
     month.wanted = [key for key in month.wanted if key.split("|")[0] not in task_ids]
     month.demand_overrides = {t: days for t, days in month.demand_overrides.items() if t not in task_ids}
