@@ -14,6 +14,7 @@ months.py         regular week, assign, one-day changes
 month_setup.py    new month from the previous one; events, closures, notes; hours overview
 availability.py   reading the availability form's replies, matching by e-mail fingerprint then name
 emails.py         e-mail addresses: kept with the people, recognised by a one-way fingerprint
+erasure.py        deleting someone for good, in the records and in stored documents
 sync.py           several computers kept in step through a meeting place (one sealed file each), the pen
 places.py         the meeting place: a shared folder, a WebDAV server or Google Drive (through a script)
 appscript.py      the coordinator's own Google script: signed calls, the one redirection followed; scripts/ holds what they paste
@@ -165,6 +166,11 @@ needs during the event (`Event.needs`, `EventType.needs`: task id → people,
 0 for not needed). Its step changes nothing but the number, so that an older
 program refuses the newer files instead of dropping these numbers.
 
+Format 9 lets `people.json` list the ids of the people deleted for good
+(`"erased"`). Its step changes nothing but the number, so that an older
+program refuses the newer files instead of dropping the list, which would let
+someone deleted come back.
+
 ## Security and privacy
 
 Rota Planner answers this computer only. The server listens on 127.0.0.1,
@@ -210,6 +216,31 @@ may hold a fingerprint only, and the address is kept when it is next given
 (forgotten, replaced, its person deleted; by a screen or by sync),
 `Store._write` takes that address out of the earlier copies of `people.json`
 and of the copies kept before an import (`emails.scrub`).
+
+Someone removed from the list can be deleted for good (`App.erase`, the right
+to erasure; never undone). Their card (with their e-mail address and its
+fingerprint), their regulars, and in every month their availability replies
+and who was e-mailed go; their places of days already past stay filled by a
+guest called "Former resident" (the past rota still adds up, a guest counts
+for nobody's hours), without the note, and their places from today on become
+open (nobody will come). The versions handed out say "Former resident" where
+they showed the name, or, at a place the person held, a name nobody on the
+list has (a name they had before being renamed) (`erasure.erase`). The same
+is done to every backup of every file and inside the `before-*.zip` safety
+copies (`transfer.scrub_people`, `erasure.scrub_document`; the address also
+goes through `Store._write`, as above), and every month's undo history is
+dropped. `people.json` keeps the ids of the people deleted for good
+(`"erased"`, opaque ids, never a name; `Store.erased`, kept by every
+`save_people`). It is the only signal another computer acts on: when it
+takes, without a choice, a People list that names new ids there, it deletes
+those people from its own backups and safety copies (`Sync._take`). Someone
+merely absent from a list (an older copy put back, a list cut short) is never
+read as deleted, so the copies to go back to stay. If someone deleted comes
+back (an older backup copy restored, `App.import_apply`; a version of People
+kept by a choice on a computer that had not seen the deletion,
+`App._after_taking`), they are deleted again at once and the list names
+them again. Printouts, exported files, e-mails sent and copies saved
+elsewhere are out of reach, and the confirmation says so.
 
 ## E-mailing schedules (`mail.py`, optional)
 

@@ -135,6 +135,10 @@ class History:
                 if scrub(document):
                     stack[index] = replace(step, snapshot=pack(document))
 
+    def months(self) -> List[str]:
+        """The months that have steps to undo or redo."""
+        return sorted({m for stacks in (self._undo, self._redo) for m, steps in stacks.items() if steps})
+
     def drop(self, month_id: Optional[str] = None, note: str = "") -> None:
         """Forget a month's history (every month's, without ``month_id``). ``note``
         says why, in the list of changes, from then on."""

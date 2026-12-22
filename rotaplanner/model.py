@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import date, timedelta
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 PERIODS = ("morning", "afternoon", "evening")
 ANYTIME = "anytime"

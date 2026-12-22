@@ -133,7 +133,17 @@ folder.
   how many people hold it and the tasks that need it: click one to rename or
   delete it (a skill a task still needs cannot be deleted), *New skill* ends
   the list. *Skills grid* ticks skills for many people at once (a skill's name
-  opens that skill); *Import people* adds a pasted list or a file.
+  opens that skill); *Import people* adds a pasted list or a file. Someone
+  who leaves: switch off *On the rota*, or tick *Remove from the list* (their
+  past shifts stay; *Show › Removed from the list* finds them again). To
+  delete someone for good (they asked, or left long ago), open them under
+  *Removed from the list* and press *Delete for good…*: their card (with
+  their e-mail address), replies,
+  comments, regular-week places and every copy kept in the backups and the
+  undo history go, here and on the other computers once they take the change;
+  their shifts of days already past stay, shown as "Former resident", and
+  their shifts still to come become open. It cannot be undone, and it cannot reach
+  printouts, exported files, e-mails sent or backup copies saved elsewhere.
 - **Tasks & Areas**: each month has its own tasks. The board follows the month
   at the top of the screen (its button comes first: changes apply to that month
   only); *Typical month & event types* is what new months and new events start
@@ -416,6 +426,10 @@ or exported, and *Forget it* in the card removes one, also from the earlier
 copies kept on this computer. Notes on a person and on a shift
 are for practical matters only, never health. Comments left with availability replies can be private:
 they are deleted when the month is over, or earlier with *Delete all*.
+Someone can be deleted for good (People › *Removed from the list* › *Delete
+for good…*): their past shifts then show "Former resident", and their
+shifts still to come become open. Putting back an older backup copy never
+brings them back.
 *Settings › Backup copy › Save a copy…* puts everything in one file (carry it
 on a USB stick rather than by e-mail); *Restore…*, or *Restore a backup copy*
 on the first screen of a new computer, brings it back.

@@ -13,6 +13,7 @@ const FILTERS = [
   { value: 'active', label: 'On the rota' },
   { value: 'inactive', label: 'Not on the rota' },
   { value: 'all', label: 'Everyone' },
+  { value: 'removed', label: 'Removed from the list' },
 ];
 const NEVER_PERIODS = [
   { value: 'any', label: 'All day' }, { value: 'morning', label: 'Morning' },
@@ -28,8 +29,8 @@ function matches(person, query) {
 function visiblePeople(setup) {
   const { query, filter } = state.session.directory;
   return setup.people
-    .filter((p) => !p.archived)
-    .filter((p) => filter === 'all' || (filter === 'active') === p.active)
+    .filter((p) => (filter === 'removed') === Boolean(p.archived))
+    .filter((p) => filter === 'all' || filter === 'removed' || (filter === 'active') === p.active)
     .filter((p) => matches(p, query))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -174,9 +175,47 @@ export function editPerson(person) {
       person ? archived : null,
     ],
     actions: [
+      // Only someone already removed from the list (as saved) can be deleted for good.
+      person?.archived ? changes(h('button', { class: 'btn ghost danger', type: 'button',
+        onclick: () => eraseForGood(person, drawer) }, 'Delete for good…')) : null,
+      h('span', { class: 'spacer' }),
       h('button', { class: 'btn', type: 'button', onclick: () => drawer.close() }, 'Cancel'),
       h('button', { class: 'btn primary', type: 'button', onclick: save }, person ? 'Save' : 'Add'),
     ],
+  });
+}
+
+// ---- Deleting someone for good (the right to erasure) ------------------------
+
+function eraseForGood(person, drawer) {
+  const dialog = openDialog({ changes: true,
+    title: `Delete ${person.name} for good?`,
+    subtitle: 'For someone who asked for their details to be deleted, or who left long ago.',
+    body: [
+      h('p', {}, 'Rota Planner deletes, here and on the other computers that share the data once they take the change:'),
+      h('ul', { class: 'summary-list' },
+        h('li', {}, 'their card, with everything on it, their e-mail address included;'),
+        h('li', {}, 'their name on past rotas and on the versions handed out: their past shifts stay, shown as “Former resident”;'),
+        h('li', {}, 'their shifts still to come: they become open, to fill again;'),
+        h('li', {}, 'their availability replies and comments, in every month;'),
+        h('li', {}, 'their places in the regular week;'),
+        h('li', {}, 'the copies kept in the backups and in Recent changes (it cannot be undone).')),
+      h('p', {}, h('strong', {}, 'This cannot be undone.')),
+      h('p', { class: 'muted' }, 'Rota Planner cannot reach what has already left it: printed rotas, PDF and other files'
+        + ' in the exports folder, e-mails already sent, and backup copies saved elsewhere (on a USB stick…).'
+        + ' Delete or destroy those yourself.'),
+    ],
+    actions: [h('span', { class: 'spacer' }),
+      h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+      h('button', { class: 'btn primary danger', type: 'button', onclick: async () => {
+        try {
+          await saveSetup('people/erase', { person_id: person.id }, { message: `${person.name} deleted for good` });
+          dialog.close();
+          drawer.close();
+        } catch (error) {
+          formError(dialog.panel.querySelector('.modal-body'), errorText(error));
+        }
+      } }, 'Delete for good')],
   });
 }
 
@@ -317,14 +356,16 @@ export function mountPeople(container) {
     if (!setup) return;
     const { directory } = state.session;
     const people = visiblePeople(setup);
-    const active = setup.people.filter((p) => p.active && !p.archived).length;
+    const listed = setup.people.filter((p) => !p.archived);
+    const active = listed.filter((p) => p.active).length;
+    const removed = setup.people.length - listed.length;
     const search = h('input', { class: 'input', type: 'search', placeholder: 'Find someone', value: directory.query,
       'aria-label': 'Find someone', dataset: { focusId: 'directory-search' },
       oninput: (e) => setSession({ directory: { ...directory, query: e.target.value } }) });
 
     replaceKeepingFocus(root,
       h('header', { class: 'page-head' },
-        h('div', {}, h('h1', {}, 'People'), h('p', { class: 'muted' }, `${active} on the rota · ${setup.people.length - active} not on the rota`)),
+        h('div', {}, h('h1', {}, 'People'), h('p', { class: 'muted' }, `${active} on the rota · ${listed.length - active} not on the rota${removed ? ` · ${removed} removed from the list` : ''}`)),
         h('div', { class: 'page-actions' },
           h('button', { class: 'btn', type: 'button', onclick: openSkills }, icon('check'), 'Skills'),
           changes(h('button', { class: 'btn', type: 'button', onclick: importPeople }, icon('users'), 'Import people')),
@@ -337,7 +378,8 @@ export function mountPeople(container) {
           { label: 'View', onchange: (view) => setSession({ directory: { ...directory, view } }) })),
       people.length
         ? (directory.view === 'grid' ? gridView(setup, people) : listView(setup, people))
-        : h('p', { class: 'empty' }, directory.query ? 'Nobody matches.' : 'Nobody here yet. Add people one by one, or import a list.'));
+        : h('p', { class: 'empty' }, directory.query ? 'Nobody matches.'
+          : directory.filter === 'removed' ? 'Nobody is removed from the list.' : 'Nobody here yet. Add people one by one, or import a list.'));
   }
 
   return { render };

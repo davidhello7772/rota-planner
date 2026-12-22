@@ -14,7 +14,7 @@ import secrets
 import time
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 
 from . import emails
 from .model import SCHEMA_VERSION, Catalog, ConfigTemplate, Month, Person, Settings
@@ -120,6 +120,14 @@ def _email_older_programs_would_drop(document: Dict[str, Any]) -> Dict[str, Any]
     return document
 
 
+def _erased_older_programs_would_drop(document: Dict[str, Any]) -> Dict[str, Any]:
+    """Format 8 → 9: nothing to transform. ``people.json`` now lists the ids of the
+    people deleted for good (``"erased"``), so that the other computers and the
+    older copies know them: an older program would silently drop the list when
+    saving the people, so with a higher number it refuses the newer files instead."""
+    return document
+
+
 MIGRATIONS: Dict[int, Migration] = {
     1: _tasks_get_periods,
     2: _events_decide_main_rota,
@@ -128,12 +136,19 @@ MIGRATIONS: Dict[int, Migration] = {
     5: _weekly_targets_older_programs_would_drop,
     6: _event_numbers_older_programs_would_drop,
     7: _email_older_programs_would_drop,
+    8: _erased_older_programs_would_drop,
 }
 """Upgrade steps, keyed by the version they upgrade *from*.
 
 To change the file format: bump ``SCHEMA_VERSION`` and register here a
 function turning a version-N document into a version-N+1 document.
 """
+
+
+def erased_in(document: Any) -> Set[str]:
+    """The ids of the people deleted for good that a ``people.json`` document names."""
+    found = document.get("erased") if isinstance(document, dict) else None
+    return {str(i) for i in found if isinstance(i, str) and i} if isinstance(found, list) else set()
 
 
 def write_private_json(path: Path, document: Dict[str, Any]) -> None:
@@ -196,12 +211,24 @@ class Store:
         self._email_salt = salt if isinstance(salt, str) and len(salt) == 32 else None
         return [Person.from_dict(item) for item in document["people"]]
 
-    def save_people(self, people: List[Person]) -> None:
+    def save_people(self, people: List[Person], erased: Iterable[str] = ()) -> None:
+        """Save the list of people. ``erased``: ids of people just deleted for good, added
+        to those the file already names (the list is never shortened: see ``erased``)."""
         document: Dict[str, Any] = {"people": [p.to_dict() for p in people]}
         salt = self._email_salt or self._stored_salt()  # never dropped, even by a store that did not load
         if salt:
             document["email_salt"] = salt
+        gone = self.erased() | {str(i) for i in erased}
+        if gone:
+            document["erased"] = sorted(gone)
         self._write(self.root / "people.json", document)
+
+    def erased(self) -> Set[str]:
+        """Ids of the people deleted for good (``App.erase``), kept in ``people.json``:
+        the other computers delete them from their own copies when they take it
+        (``Sync._take``), and an older copy put back never brings them back
+        (``App.import_apply``). Opaque ids only, never a name."""
+        return erased_in(self._read(self.root / "people.json", default={}))
 
     def _stored_salt(self) -> Optional[str]:
         salt = self._read(self.root / "people.json", default={}).get("email_salt")
@@ -346,15 +373,23 @@ class Store:
             return []
         return sorted({path.name[:7] for path in self.backups_dir.glob("*.json") if MONTH_ID.match(path.name[:7])})
 
-    def scrub_backups(self, month_id: str, scrub: Callable[[Dict[str, Any]], bool]) -> int:
-        """Apply ``scrub`` to every backup of a month, rewriting those it changed.
+    def backed_up_stems(self) -> List[str]:
+        """The files that have backups, by the name before their date: ``people``,
+        ``catalog``, ``settings``, a month's id…, whether the file still exists or not."""
+        if not self.backups_dir.is_dir():
+            return []
+        return sorted({path.name.split(".", 1)[0] for path in self.backups_dir.glob("*.json")})
 
+    def scrub_backups(self, stem: str, scrub: Callable[[Dict[str, Any]], bool]) -> int:
+        """Apply ``scrub`` to every backup of one file, rewriting those it changed.
+
+        ``stem`` names the file: a month's id, or ``people``, ``catalog``…
         Used to delete information that must not be kept (comments that may
         say something about someone's health; with ``"people"``, an e-mail address
-        forgotten). Returns how many were rewritten.
+        forgotten; someone deleted for good). Returns how many were rewritten.
         """
         rewritten = 0
-        for backup in sorted(self.backups_dir.glob(f"{month_id}.*.json")):
+        for backup in sorted(self.backups_dir.glob(f"{stem}.*.json")):
             try:
                 document = json.loads(backup.read_text(encoding="utf-8"))
             except (OSError, ValueError):

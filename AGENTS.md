@@ -123,6 +123,7 @@ rotaplanner/
   month_setup.py    new month, events (also over two months), closures, event tasks, events' numbers for usual tasks
   availability.py   reading the form's replies (e-mail fingerprint, then name); comments and their deletion
   emails.py         e-mail addresses as one-way fingerprints only
+  erasure.py        deleting someone for good: records and stored documents ("Former resident")
   sync.py           several computers: one sealed file each, version vectors, the courier, the pen
   places.py         where the computers meet: a shared folder, a WebDAV server or Google Drive (list, read, write, delete)
   appscript.py      the coordinator's own Google scripts (Drive, e-mail): signed calls; scripts/ holds what they paste
@@ -300,6 +301,23 @@ cost a bug report.
   form, `App._settle_linked`), and puts back there the placements its spread
   had taken off (`Step.removed`, `month_setup.put_back`), never recording a
   step in the other month.
+- **Deleting someone for good reaches every copy.** `App.erase` (only for
+  someone removed from the list, never undone) changes the records through
+  `erasure.erase` (their places of past days become a guest "Former
+  resident", note dropped, and those from today on become open; versions'
+  labels follow, by their name or, at their places, by a name nobody on the
+  list has), then
+  `transfer.scrub_people` rewrites the backups of every file and the
+  `before-*.zip` safety copies with `erasure.scrub_document`, and the undo
+  history of every month is dropped (labels name people). `people.json`
+  keeps their ids in `"erased"` (`Store.erased`; `save_people` never drops
+  it): it is the only signal another computer acts on, when it takes a
+  People list without a choice (`sync._erased_people`, in `Sync._take`).
+  Never read a mere absence from a list as a deletion: an older copy put back
+  elsewhere would wipe this computer's copies to go back to. Someone in that
+  list who comes back (an import, a version kept by a choice elsewhere) is
+  deleted again (`App._erase_again`). A new place that keeps a person's id
+  or name must be added to both functions of `erasure.py`.
 - **Print pages take the token in the address** (`/print/<month>/<kind>?t=…`)
   because a new tab cannot send a header. API routes take it in the
   `X-Rota-Token` header only.

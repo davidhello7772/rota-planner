@@ -81,7 +81,8 @@ export const SCREENS = {
       'Import people adds a pasted list of names or a file; nothing is created before you confirm.',
       '“Only the tasks of their skills”, under a person’s skills, keeps the tasks anyone can do from someone who can do only a few things: they are proposed only for tasks that need one of their skills.',
       '“Skills”, at the top of People and of Tasks & Areas, lists every skill with how many people hold it and the tasks that need it: click one to rename or delete it; “New skill” ends the list. A skill’s name in the skills grid opens that skill, to rename or delete it.',
-      'Someone who leaves: switch off “On the rota” on their card. Their past shifts stay.',
+      'Someone who leaves: switch off “On the rota” on their card, or tick “Remove from the list” to take them off this list. Their past shifts stay. “Removed from the list”, under Show, finds them again.',
+      'To delete someone for good (they asked for it, or left long ago): open them under “Removed from the list” and press “Delete for good…”. Their past shifts stay, shown as “Former resident”; their shifts still to come become open. It cannot be undone.',
       'Notes on a card are for practical matters only, never health: everyone who uses Rota Planner reads them.',
     ],
   },
@@ -254,6 +255,8 @@ export const QUESTIONS = [
     a: 'It only happens after working offline or taking over. Synchronise shows what differs and asks which version to keep: this computer’s or another’s. Nothing is mixed, and the choice then reaches every computer by itself. This computer keeps a copy of its data before it changes (backups/before-choice-…).' },
   { q: 'Are e-mail addresses kept?', go: 'people', find: 'email address mail privacy fingerprint recognise reply forget delete',
     a: 'Yes, when you choose: typed in a person’s card, or ticked “Keep it” when importing people or availability replies. They are used to send each person their schedule, and to recognise their replies to the form. They are kept with the people (so also in a backup copy and, sealed, for your other computers), never printed or exported. “Forget it” on the card removes an address, also from the earlier copies kept on this computer. Data from an older version may know an address only by a fingerprint: it is recognised in the replies, and kept when you give it again.' },
+  { q: 'Delete someone for good', go: 'people', find: 'erase erasure delete remove forget gdpr personal data left leaver asked former resident right',
+    a: 'First take them off the list: open their card in People, tick “Remove from the list”, Save. Then choose “Removed from the list” under Show, open them, and press “Delete for good…”. Their card (with their e-mail address), their availability replies and comments, their places in the regular week and every copy in the backups and Recent changes are deleted, here and on the other computers once they take the change. Their past shifts stay, shown as “Former resident”, and count for nobody; their shifts still to come become open. It cannot be undone. Printed rotas, files in the exports folder, e-mails already sent and backup copies saved elsewhere are out of its reach: delete those yourself.' },
 ];
 
 export const SHORTCUTS = [

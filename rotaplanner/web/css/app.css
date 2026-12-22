@@ -186,6 +186,8 @@ a.btn { text-decoration: none; }
 .btn.ghost { border-color: transparent; background: none; color: var(--text-2); }
 .btn.ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); border-color: transparent; }
 .btn.danger { color: var(--bad); }
+.btn.primary.danger { background: var(--bad); border-color: var(--bad); color: var(--on-strong); }  /* a step that cannot be undone */
+.btn.primary.danger:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); filter: brightness(0.92); }
 .btn.small { height: 1.625rem; padding: 0 var(--space-2); font-size: var(--fs-xs); }
 .btn.icon-only { width: var(--control-h); padding: 0; }
 .btn[aria-pressed="true"] { background: var(--accent-weak); border-color: var(--accent-line); color: var(--accent); }

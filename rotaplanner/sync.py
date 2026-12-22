@@ -78,12 +78,12 @@ import time
 import zlib
 from datetime import date
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import appscript, places, transfer
 from .availability import scrub_comments
 from .model import SCHEMA_VERSION, Person
-from .store import Store, StoreError, migrate, write_private_json
+from .store import Store, StoreError, erased_in, migrate, write_private_json
 
 Json = Dict[str, Any]
 Vector = Dict[str, int]
@@ -383,6 +383,29 @@ def _shown(row: Json) -> Json:
     """A unit's row as the screen gets it."""
     return {"unit": row["unit"], "label": row["label"], "state": row["state"], "from": row["source_name"],
             "candidates": row["candidate_names"], "auto": row["auto"]}
+
+
+def _erased_people(path: Path, taken: Json, chosen: bool) -> Tuple[Set[str], Set[str], Set[str], Set[str]]:
+    """What a People list about to replace the one at ``path`` says about the people
+    deleted for good (``"erased"``: opaque ids, added by ``App.erase`` and never
+    removed). Returns the ids it newly names and no longer lists, with this list's
+    names for them (those nobody kept uses) and the names kept: to delete from the
+    copies kept here, never after a choice between versions, and never for a mere
+    absence (an older copy put back elsewhere, or a list cut short, deletes nothing);
+    and the ids this list named that the new one does not confirm (a version chosen
+    elsewhere brought them back): ``App._after_taking`` deletes them again."""
+    try:
+        before = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = {}
+    people = [p for p in (before.get("people") or []) if isinstance(p, dict)] if isinstance(before, dict) else []
+    after = [p for p in (taken.get("people") or []) if isinstance(p, dict)]
+    listed = {str(p.get("id")) for p in after}
+    mine, theirs = erased_in(before), erased_in(taken)
+    newly = set() if chosen else theirs - mine - listed
+    kept_names = {str(p["name"]) for p in after if p.get("name")}
+    names = {str(p["name"]) for p in people if str(p.get("id")) in newly and p.get("name")} - kept_names
+    return newly, names, kept_names, mine - (theirs - listed)
 
 
 def _listed(words: Sequence[str]) -> str:
@@ -1529,11 +1552,19 @@ class Sync:
             replaces_work = any(unit in chosen for unit in take)
             safety = transfer.keep_safety_copy(self.store, "before-choice" if replaces_work else "before-sync",
                                                keep=CHOICE_COPIES if replaces_work else ROUTINE_COPIES)
+        # People that a newer list taken without a choice names as deleted for good (its
+        # "erased" ids) were deleted on the other computer: read this computer's names for
+        # them before the list is replaced, to delete them from the copies kept here too.
+        erased, names, kept, again = (_erased_people(self.store.root / "people.json", documents["people.json"],
+                                                     "people.json" in chosen)
+                                      if "people.json" in take else (set(), set(), set(), set()))
         for unit in take:
             self.store._write(self.store.root / unit, documents[unit])  # noqa: SLF001 — same atomic write, with backup
             match = transfer.MONTH_NAME.match(unit)
             if match and not any(r.get("comment") for r in (documents[unit].get("availability") or {}).values()):
                 self.store.scrub_backups(match.group(1), scrub_comments)  # deleted there: not kept here either
+        if erased:  # after writing (each write may back up the old file), and the safety copy just made
+            transfer.scrub_people(self.store, erased, names, kept, today=self.today())
         me = self.state["computer_id"]
         for row in plan["rows"]:
             unit = row["unit"]
@@ -1567,7 +1598,7 @@ class Sync:
         self.touch()  # the callers send it at once to a folder, once the lock is released
         return {"taken": [label(u) for u in take], "kept": [label(u) for u in keep], "safety": safety,
                 "warnings": dangling(documents), "replaced_months": [u[7:14] for u in take if u.startswith("months/")],
-                "replaced": sorted(take), "from": taken_from}
+                "replaced": sorted(take), "from": taken_from, "erased_again": sorted(again)}
 
     # -- in the background ---------------------------------------------------------
 

@@ -92,6 +92,7 @@ MONTH_ACTIONS = {
 SETUP_ACTIONS = {
     "people/save": "save_person",
     "people/skill": "person_skill",
+    "people/erase": "erase_person",
     "people/import/preview": "import_people_preview",
     "people/import/apply": "import_people_apply",
     "skills/save": "save_skill",

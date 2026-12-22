@@ -20,9 +20,9 @@ import time
 import zipfile
 from datetime import date
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterable, List
 
-from . import demand, editing, view
+from . import demand, editing, erasure, view
 from .availability import scrub_comments
 from .model import SCHEMA_VERSION, Catalog, ConfigTemplate, Month, Person, Settings
 from .store import Store, StoreError, migrate
@@ -63,6 +63,26 @@ def scrub_safety_copies(store: Store) -> int:
         return bool(MONTH_NAME.match(name)) and scrub_comments(document)
 
     return store.rewrite_safety_copies(scrub)
+
+
+def scrub_people(store: Store, ids: Iterable[str], names: Iterable[str], kept: Iterable[str],
+                 today: date) -> int:
+    """People deleted for good (``erasure.py``): take them out of every copy the data
+    folder keeps, the backups of each file and the safety copies. ``kept``: the names
+    of those still on the list. Returns how many files were rewritten."""
+    ids, names, kept = set(ids), set(names), set(kept)
+    if not ids:
+        return 0
+
+    def scrub(name: str, document: Json) -> bool:
+        return erasure.scrub_document(name, document, ids, names, today, kept)
+
+    rewritten = 0
+    for stem in store.backed_up_stems():
+        name = f"{stem}.json" if f"{stem}.json" in TOP_LEVEL else f"months/{stem}.json"
+        if name in TOP_LEVEL or MONTH_NAME.match(name):
+            rewritten += store.scrub_backups(stem, lambda document, name=name: scrub(name, document))
+    return rewritten + store.rewrite_safety_copies(scrub)
 
 
 def months_in(documents: Dict[str, Json]) -> List[str]:

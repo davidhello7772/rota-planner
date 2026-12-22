@@ -17,9 +17,9 @@ from collections import defaultdict
 from datetime import date
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Tuple, Union
 
-from . import availability, demand, editing, emails, mail, month_setup, months, people_import, report, solver, transfer, view
+from . import availability, demand, editing, emails, erasure, mail, month_setup, months, people_import, report, solver, transfer, view
 from .exporters import documents, pdf, personal, sheet, versions, xlsx_rota
 from .history import AUTO, VERSION, History, Step, unpack
 from .model import (
@@ -37,6 +37,7 @@ UNDO_LIMIT = 200
 AUTO_SHOWN_FOR = 20
 """The Assistant offers to undo accepted suggestions while at most this many changes were made after."""
 SYNC_NOTE = "The rota was updated from another computer: changes made here before that can no longer be undone."
+ERASED_NOTE = "Someone was deleted for good: changes made before that can no longer be undone."
 MARKER_WORDS = {"closed": "Closure", "offrota": "Off-rota event", "note": "Note"}
 MAX_UPLOAD_BYTES = 20_000_000
 
@@ -1231,6 +1232,46 @@ class App:
         editing.save_person(self.people, self.catalog, body.get("person") or {}, salt=self.store.email_salt())
         return self._save_setup(people=True)
 
+    def erase_person(self, body: Json) -> Json:
+        """Delete someone for good (the right to erasure), only once removed from the list:
+        see ``erase``. It cannot be undone, on purpose."""
+        person = next((p for p in self.people if p.id == str(body.get("person_id") or "")), None)
+        if person is None:
+            raise ApiError(HTTPStatus.NOT_FOUND, "This person is not in the list any more.")
+        if not person.archived:
+            raise ApiError(HTTPStatus.BAD_REQUEST, f"Only someone removed from the list can be deleted for good. "
+                                                   f"Remove {person.name} from the list first.")
+        self.erase({person.id}, date.today())
+        return self.setup()
+
+    def erase(self, ids: Iterable[str], today: date) -> List[str]:
+        """Delete these people for good, everywhere this computer keeps them: their cards,
+        regulars, replies and places in every month (``erasure.py``: past places stay,
+        shown "Former resident"; those still to come open), the backups of every file, the safety copies and the
+        undo history; then the other computers get it. Returns the months changed."""
+        ids = {i for i in ids if any(p.id == i for p in self.people)}
+        if not ids:
+            return []
+        names = erasure.names_of(self.people, ids)
+        regulars = len(self.catalog.regulars)
+        months = [self._months.get(m) or self.store.load_month(m) for m in self.store.list_months()]
+        changed = erasure.erase(self.people, self.catalog, months, ids, today)
+        # The list keeps their ids (never their names): the other computers delete them from
+        # their own copies, and an older copy put back never brings them back.
+        self.store.save_people(self.people, erased=ids)  # each save may back up the old file: scrub after
+        if len(self.catalog.regulars) != regulars:
+            self.store.save_catalog(self.catalog)
+        for month in months:
+            if month.id in changed:
+                self.store.save_month(month)
+        transfer.scrub_people(self.store, ids, names, {p.name for p in self.people}, today)
+        # Undo would bring them back, and the steps' names may name them: every month starts afresh.
+        for month_id in set(changed) | set(self.history.months()):
+            self.history.drop(month_id, note=ERASED_NOTE)
+        self._proposals, self._suggested = {}, {}
+        self._publish()  # the meeting place's copy loses them too, at once
+        return changed
+
     def person_skill(self, body: Json) -> Json:
         editing.set_person_skill(self.people, self.catalog, str(body.get("person_id")),
                                  str(body.get("skill_id")), bool(body.get("on")))
@@ -1817,6 +1858,7 @@ class App:
 
     def import_apply(self, body: Json) -> Json:
         """Replace all the data with the file's; the current data is kept in a backup first."""
+        erased = self.store.erased()
         try:
             safety = transfer.replace_data(self.store, _decode_file(body))
         except transfer.TransferError as error:
@@ -1825,6 +1867,7 @@ class App:
         self.settings, self.templates = self.store.load_settings(), self.store.load_templates()
         self._months, self._proposals, self._suggested = {}, {}, {}
         self.history.drop()
+        self._erase_again(erased)  # a copy made before someone was deleted for good never brings them back
         self.forget_old_comments(date.today())  # same rule as when the program starts
         return {"safety": safety, "bootstrap": self.bootstrap()}
 
@@ -1844,6 +1887,14 @@ class App:
         except Exception:  # noqa: BLE001 — the meeting place must never stop the program
             pass
 
+    def _erase_again(self, erased: Iterable[str]) -> None:
+        """After the people's list was replaced (an import, a version chosen elsewhere):
+        those deleted for good before stay deleted, and the list names them again."""
+        erased = set(erased) | self.store.erased()
+        self.erase({p.id for p in self.people if p.id in erased}, date.today())
+        if not erased <= self.store.erased():
+            self.store.save_people(self.people, erased=erased)
+
     def _after_taking(self, result: Json) -> None:
         """Other computers' versions were written to the data folder: load them."""
         if not result["replaced"]:
@@ -1857,6 +1908,8 @@ class App:
             self.history.drop(month_id, note=SYNC_NOTE)
         if any(not unit.startswith("months/") for unit in result["replaced"]):
             self._proposals, self._suggested = {}, {}  # suggestions were made for other people or tasks
+        if result.get("erased_again"):  # a version chosen elsewhere still had someone deleted for good
+            self._erase_again(result["erased_again"])
 
     def sync_auto(self) -> None:
         """Take what needs no choice (called by the courier when the others' files changed)."""

@@ -517,7 +517,7 @@ class OlderFilesTest(unittest.TestCase):
 
         from rotaplanner.model import SCHEMA_VERSION, Person
         from rotaplanner.store import Store, StoreError, migrate
-        self.assertEqual(SCHEMA_VERSION, 8)
+        self.assertEqual(SCHEMA_VERSION, 9)
         document = {"schema_version": 4, "people": [{"id": "ana", "name": "Ana B.", "max_tasks_per_day": 1}]}
         migrated = migrate(json.loads(json.dumps(document)))
         self.assertEqual(migrated, dict(document, schema_version=SCHEMA_VERSION))  # nothing else changes
@@ -651,11 +651,40 @@ class OlderFilesTest(unittest.TestCase):
             ana.email = "ana@example.org"
             store.save_people([ana])
             saved = json.loads((Path(tmp) / "people.json").read_text())
-            self.assertEqual((saved["schema_version"], saved["people"][0]["email"]), (8, "ana@example.org"))
+            self.assertEqual((saved["schema_version"], saved["people"][0]["email"]), (SCHEMA_VERSION, "ana@example.org"))
             self.assertEqual(store.load_people()[0].email, "ana@example.org")
         # What a program still at format 7 does with it: refuse, rather than drop the address when saving.
         original = store_module.SCHEMA_VERSION
         store_module.SCHEMA_VERSION = 7
+        try:
+            with self.assertRaises(StoreError):
+                migrate(dict(saved))
+        finally:
+            store_module.SCHEMA_VERSION = original
+
+    def test_format_8_people_have_nobody_erased_and_older_programs_refuse_format_9(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        import rotaplanner.store as store_module
+        from rotaplanner.model import SCHEMA_VERSION
+        from rotaplanner.store import Store, StoreError, migrate
+        document = {"schema_version": 8, "people": [{"id": "ana", "name": "Ana B."}]}
+        migrated = migrate(json.loads(json.dumps(document)))
+        self.assertEqual(migrated, dict(document, schema_version=SCHEMA_VERSION))  # nothing else changes
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp))
+            self.assertEqual(store.erased(), set())
+            store.save_people(h.people(), erased={"p-gone"})
+            store.save_people(h.people())  # the list is kept by every later save
+            saved = json.loads((Path(tmp) / "people.json").read_text())
+            self.assertEqual((saved["schema_version"], saved["erased"]), (SCHEMA_VERSION, ["p-gone"]))
+            self.assertEqual(store.erased(), {"p-gone"})
+            self.assertEqual(Store(Path(tmp)).erased(), {"p-gone"})
+        # What a program still at format 8 does with it: refuse, rather than drop the list when saving.
+        original = store_module.SCHEMA_VERSION
+        store_module.SCHEMA_VERSION = 8
         try:
             with self.assertRaises(StoreError):
                 migrate(dict(saved))
