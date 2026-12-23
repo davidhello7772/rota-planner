@@ -130,24 +130,21 @@ function addNeedButton(subject, area, choices) {
 function column(subject, area, entries, { needs = [], choices = [] } = {}) {
   const dim = !area || area.archived;
   const title = !area ? 'No area' : area.archived ? `${area.name} (archived)` : area.name;
-  const key = area ? area.id : 'none';
   return h('section', { class: ['area-column', `area-${area ? area.color : 'slate'}`, dim && 'archived'] },
     h('header', { class: 'area-column-head' },
       h('span', { class: 'swatch', 'aria-hidden': 'true' }),
       h('span', { class: 'area-name' }, title)),
-    // One scroll for all that is under the area's name: its own tasks, then the usual tasks that differ.
-    h('div', { class: 'area-column-body', dataset: { scrollId: `cards-${subject.kind}-${subject.id}-${key}` } },
-      entries.length ? h('div', { class: 'task-cards' }, entries.map(({ task, index }, at) => taskCard(subject, task, index,
-        { up: entries[at - 1]?.index ?? null, down: entries[at + 1]?.index ?? null }))) : null,
-      dim ? null : changes(h('button', { class: 'btn ghost add-task', type: 'button', dataset: { focusId: `add-task-${area.id}` },
-        onclick: () => openSubjectTask(subject, null, area.id) }, icon('plus'), 'Add a task')),
-      // The usual tasks of this area that need another number: titled only when there is one,
-      // so a quiet column stays quiet ("+ A usual task…" alone).
-      needs.length ? [
-        h('div', { class: 'column-divider' }, subject.needsTitle),
-        h('div', { class: 'need-cards' }, needs.map((row) => needCard(subject, row))),
-      ] : null,
-      dim || !choices.length ? null : addNeedButton(subject, area, choices)),
+    h('div', { class: 'task-cards' }, entries.map(({ task, index }, at) => taskCard(subject, task, index,
+      { up: entries[at - 1]?.index ?? null, down: entries[at + 1]?.index ?? null }))),
+    dim ? null : changes(h('button', { class: 'btn ghost add-task', type: 'button', dataset: { focusId: `add-task-${area.id}` },
+      onclick: () => openSubjectTask(subject, null, area.id) }, icon('plus'), 'Add a task')),
+    // The usual tasks of this area that need another number: titled only when there is one,
+    // so a quiet column stays quiet ("+ A usual task…" alone).
+    needs.length ? [
+      h('div', { class: 'column-divider' }, subject.needsTitle),
+      h('div', { class: 'need-cards' }, needs.map((row) => needCard(subject, row))),
+    ] : null,
+    dim || !choices.length ? null : addNeedButton(subject, area, choices),
   );
 }
 

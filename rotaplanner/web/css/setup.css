@@ -51,16 +51,13 @@
 
 /* ---- Tasks & Areas: areas as columns of cards --------------------------- */
 
-/* A board: it scrolls sideways; each column scrolls what it holds: its cards (the usual tasks),
-   or all that is under the area's name (an event, an event type). */
-.area-columns { flex: 1; min-height: 16rem; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(16rem, 19rem); gap: var(--space-3); overflow-x: auto; overflow-y: hidden; align-items: start; padding-bottom: var(--space-2); }
-.area-column { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-lg); display: flex; flex-direction: column; min-height: 6rem; max-height: 100%; box-shadow: inset 0 3px 0 var(--area); }
-.area-column > .task-cards { overflow-y: auto; min-height: 0; padding-bottom: 2px; }
-.area-column-body { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
-.area-column-body > * { flex: none; }  /* nothing in it is squashed: it scrolls instead */
-.area-column-body > .add-task { width: auto; }  /* the margins must not make it wider than the column */
+/* A board: one box that scrolls both ways, so one scrollbar down for all its columns. The columns
+   are as tall as the tallest, and each area's name stays at the top while the cards go under it. */
+.area-columns { flex: 1; min-height: 16rem; display: grid; grid-auto-flow: column; grid-auto-rows: max-content; grid-auto-columns: minmax(16rem, 19rem); gap: var(--space-3); overflow: auto; align-content: start; scroll-padding-top: 3rem; padding-bottom: var(--space-2); }
+.area-column { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-lg); display: flex; flex-direction: column; min-height: 6rem; }
+.area-column > .add-task { width: auto; }  /* the margins must not make it wider than the column */
 .area-column.archived { opacity: 0.6; }
-.area-column-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); }
+.area-column-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); background: var(--surface-2); border-radius: var(--radius-lg) var(--radius-lg) 0 0; box-shadow: inset 0 3px 0 var(--area); }
 .area-column-head .faint { font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .area-column-head .area-tools { display: flex; margin-left: auto; flex: none; }
 .swatch { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 50%; background: var(--area); flex: none; }
@@ -110,7 +107,7 @@ button.lens-name { overflow-wrap: anywhere; }
 .task-card.has-arrows .move-pair { flex-direction: column; align-self: flex-start; padding: 2px; }
 .task-card-note { color: var(--accent); }
 /* "+ Add an area", "+ Another area": the last column of a board, dashed. */
-.area-column.add-column { flex-direction: row; align-items: center; justify-content: center; gap: var(--space-2); min-height: 6rem; border-style: dashed; border-color: var(--line-strong); background: none; box-shadow: none; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
+.area-column.add-column { align-self: start; flex-direction: row; align-items: center; justify-content: center; gap: var(--space-2); min-height: 6rem; border-style: dashed; border-color: var(--line-strong); background: none; color: var(--text-2); font-size: var(--fs-sm); font-weight: 500; }
 .area-column.add-column:hover { border-color: var(--accent); color: var(--accent); }
 /* An event's (or a type's) usual tasks with a number of their own: under a dashed line, small
    cards tinted like the event days of the calendar, then "+ A usual task…". */

@@ -211,7 +211,7 @@ export function usualBoard(config, setup, { lensKey, extras = null }) {
         changes(h('button', { class: 'btn ghost icon-only small', type: 'button', disabled: index === areas.length - 1, dataset: { focusId: `area-later-${area.id}` },
           'aria-label': `Move ${area.name} later`, title: 'Move later', onclick: () => moveArea(area, 1, areas) }, icon('right'))),
         h('button', { class: 'btn ghost icon-only small', type: 'button', 'aria-label': `Edit ${area.name}`, onclick: () => editArea(area) }, icon('sliders')))),
-    h('div', { class: 'task-cards', dataset: { scrollId: `cards-${area.id}` } }, tasks.map((task) => taskCard(task, setup))),
+    h('div', { class: 'task-cards' }, tasks.map((task) => taskCard(task, setup))),
     changes(h('button', { class: 'btn ghost add-task', type: 'button', dataset: { focusId: `add-task-${area.id}` },
       onclick: () => editTask(null, area.id) }, icon('plus'), 'Add a task')),
     others?.length ? areaEvents(area.id, extras.title, others) : null);
